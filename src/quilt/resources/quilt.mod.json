@@ -1,0 +1,54 @@
+{
+	"schema_version": 1,
+	"quilt_loader": {
+		"group": "com.frostfleee",
+		"id": "ragdollstuff",
+		"version": "${version}",
+		"metadata": {
+			"name": "Ragdoll Stuff",
+			"description": "Server-side ragdoll physics that every player sees the same: dead mobs fall as real bodies, big hits, explosions and long falls turn mobs and players into ragdolls until they get back up, the R key makes you go ragdoll, and bodies can be carried. Players need the mod to see the bodies.",
+			"contributors": {
+				"Frostfleee": "Owner"
+			},
+			"license": "MIT",
+			"icon": "assets/ragdollstuff/icon.png"
+		},
+		"entrypoints": {
+			"main": "com.frostfleee.ragdollstuff.fabric.FabricMod",
+			"client": "com.frostfleee.ragdollstuff.fabric.FabricClient",
+			"modmenu": "com.frostfleee.ragdollstuff.fabric.ModMenuIntegration"
+		},
+		"depends": [
+			{
+				"id": "quilt_loader",
+				"versions": ">=0.30.1"
+			},
+			{
+				"id": "minecraft",
+				"versions": ${quiltMinecraftRange}
+			},
+			{
+				"id": "java",
+				"versions": ">=25"
+			},
+			{
+				"id": "fabric-api",
+				"versions": "*"
+			},
+			{
+				"id": "frostfleeelib",
+				"versions": ">=${libraryVersion}"
+			}
+		],
+		"breaks": [
+			{
+				"id": "ragdolldeaths",
+				"versions": "<1.2.2"
+			}
+		],
+		"jars": [
+			"META-INF/jars/frostfleee-library-modules.jar"
+		]
+	},
+	"mixin": "ragdollstuff.mixins.json"
+}

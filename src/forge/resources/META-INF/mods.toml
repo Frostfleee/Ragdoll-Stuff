@@ -1,0 +1,43 @@
+modLoader = "javafml"
+loaderVersion = "${forgeRange}"
+license = "MIT"
+
+[[mods]]
+modId = "ragdollstuff"
+version = "${version}"
+displayName = "Ragdoll Stuff"
+authors = "Frostfleee"
+logoFile = "assets/ragdollstuff/icon.png"
+displayTest = "IGNORE_ALL_VERSION"
+description = '''
+Server-side ragdoll physics that every player sees the same: dead mobs fall as real bodies, big hits, explosions and long falls turn mobs and players into ragdolls until they get back up, the R key makes you go ragdoll, and bodies can be carried. Players need the mod to see the bodies.
+'''
+
+[[dependencies.ragdollstuff]]
+modId = "forge"
+mandatory = true
+versionRange = "${forgeRange}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.ragdollstuff]]
+modId = "minecraft"
+mandatory = true
+versionRange = "${minecraftRange}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.ragdollstuff]]
+modId = "frostfleeelib"
+mandatory = true
+versionRange = "[${libraryVersion},)"
+ordering = "AFTER"
+side = "BOTH"
+
+# Ragdoll Deaths is optional; an older one than 1.2.2 carries an older copy of the library, which this mod cannot use.
+[[dependencies.ragdollstuff]]
+modId = "ragdolldeaths"
+mandatory = false
+versionRange = "[1.2.2,)"
+ordering = "NONE"
+side = "BOTH"

@@ -1,0 +1,109 @@
+plugins {
+	id 'java'
+	id 'net.neoforged.moddev' version '2.0.148'
+}
+
+// A standalone build over the shared sources in ../src: the settings screen and the NeoForge entrypoint. The ragdolls
+// themselves are in Frostfleee Library Modules: -Plibrary_jar=<the library jar for the same game versions> compiles
+// against it, loads it in the game, and nests it in this jar. Run it with ./gradlew -p neoforge build from the project root.
+def src = rootDir.toPath().resolve('../src').normalize().toFile()
+def compat = project.compat
+def libraryJar = file(project.library_jar)
+
+// Build outside OneDrive, whose sync locks files under build/ mid-build.
+layout.buildDirectory = file("${System.getenv('LOCALAPPDATA')}/ragdollstuff-build/neoforge")
+
+version = project.mod_version
+base {
+	archivesName = 'ragdoll-stuff-neoforge'
+}
+
+// 26.x runs on Java 25, 1.21.x on Java 21.
+def javaVersion = (project.findProperty('java_version') ?: '25') as int
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+
+sourceSets {
+	main {
+		java {
+			srcDirs = ["$src/main/java", "$src/neoforge/java", "$src/neoforge_$compat/java"]
+		}
+		resources {
+			srcDirs = ["$src/main/resources", "$src/neoforge/resources"]
+		}
+	}
+}
+
+neoForge {
+	version = project.neo_version
+	// ./gradlew -p neoforge runClient starts the game with the mod, for checking it loads.
+	runs {
+		client {
+			client()
+			gameDirectory = layout.buildDirectory.dir('run').get().asFile
+			// Verbose Mixin logging lists every class the mod changes.
+			jvmArgument('-Dmixin.debug.verbose=true')
+			// -Pselftest makes the game create a world, kill some mobs and the player, log SELFTEST lines and quit (see SelfTest).
+			if (project.hasProperty('selftest')) {
+				jvmArgument('-Dragdollstuff.selftest=true')
+			}
+		}
+	}
+	mods {
+		ragdollstuff {
+			sourceSet(sourceSets.main)
+		}
+	}
+}
+
+dependencies {
+	implementation files(libraryJar)
+}
+
+processResources {
+	def props = [version: project.mod_version, minecraftRange: project.minecraft_range, libraryVersion: project.library_version]
+	inputs.properties props
+	// bump filterRevision when editing the filters below
+	inputs.property 'filterRevision', 7
+	// NeoForge 26.2 renamed the square icon's key to iconFile and warns at startup about logoFile; older versions only
+	// know logoFile.
+	def neoParts = project.neo_version.tokenize('.')
+	def iconFileKnown = (neoParts[0] as int) > 26 || (neoParts[0] as int) == 26 && (neoParts[1] as int) >= 2
+	inputs.property 'iconFileKnown', iconFileKnown
+	filesMatching('META-INF/neoforge.mods.toml') {
+		expand props
+		if (iconFileKnown) {
+			filter { it.startsWith('logoFile = ') ? it.replace('logoFile = ', 'iconFile = ') : it }
+		}
+	}
+	if ((project.findProperty('java_version') ?: '25') as int < 25) {
+		filesMatching('ragdollstuff.mixins.json') {
+			filter { it.replace('"JAVA_25"', '"JAVA_21"') }
+		}
+	}
+}
+
+jar {
+	// The library goes inside the jar, the way NeoForge loads a library a mod brings: META-INF/jarjar and a list of them.
+	def libraryVersion = project.library_version
+	def metadata = layout.buildDirectory.file('jarjar/metadata.json')
+	from(libraryJar) {
+		into 'META-INF/jarjar'
+		rename { 'frostfleee-library-modules.jar' }
+	}
+	from(metadata) {
+		into 'META-INF/jarjar'
+	}
+	doFirst {
+		def file = metadata.get().asFile
+		file.parentFile.mkdirs()
+		file.text = """{
+  "jars": [
+    { "identifier": { "group": "com.frostfleee", "artifact": "frostfleee-library-modules" }, "version": { "range": "[${libraryVersion},)", "artifactVersion": "${libraryVersion}" }, "path": "META-INF/jarjar/frostfleee-library-modules.jar", "isObfuscated": false }
+  ]
+}
+"""
+	}
+	from("$src/../LICENSE") {
+		rename { "${it}_ragdollstuff" }
+	}
+}

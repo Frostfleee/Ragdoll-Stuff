@@ -1,0 +1,12 @@
+{
+	"required": true,
+	"package": "com.frostfleee.ragdollstuff.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"LivingTravelMixin",
+		"MobAiMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

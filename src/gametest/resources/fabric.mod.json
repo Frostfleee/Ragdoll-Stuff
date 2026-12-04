@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "ragdollstuff-visual-tests",
+	"version": "1.0.0",
+	"name": "Ragdoll Stuff visual tests",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			"com.frostfleee.ragdollstuff.visualtest.StuffShots"
+		]
+	},
+	"depends": {
+		"ragdollstuff": "*"
+	}
+}

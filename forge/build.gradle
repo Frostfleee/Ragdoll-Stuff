@@ -1,0 +1,158 @@
+plugins {
+	id 'java'
+	id 'net.minecraftforge.gradle' version '[7.0.17,8)'
+}
+
+// A standalone build over the shared sources in ../src: the settings screen and the Forge entrypoint. The ragdolls
+// themselves are in Frostfleee Library Modules: -Plibrary_jar=<the library jar for the same game versions> compiles
+// against it, loads it in the game, and nests it in this jar. Run it with ./gradlew -p forge build from the project root.
+def src = rootDir.toPath().resolve('../src').normalize().toFile()
+def compat = project.compat
+def libraryJar = file(project.library_jar)
+// Forge 56 (Minecraft 1.21.6) moved to a new event bus, whose events became records in Forge 59 (1.21.9): -Pforge_bus=6
+// builds the client half for the old bus, -Pforge_bus=7class for Forge 56 to 58, and the default for Forge 59 and later.
+def forgeBus = project.findProperty('forge_bus') ?: '7'
+
+// Build outside OneDrive, whose sync locks files under build/ mid-build.
+// -Pbuild_root=<folder> builds somewhere else (the self-test uses a folder outside AppData, see selftest.sh).
+layout.buildDirectory = file("${project.findProperty('build_root') ?: System.getenv('LOCALAPPDATA') + '/ragdollstuff-build'}/forge")
+
+version = project.mod_version
+base {
+	archivesName = 'ragdoll-stuff-forge'
+}
+
+// 26.x runs on Java 25, 1.21.x on Java 21.
+def javaVersion = (project.findProperty('java_version') ?: '25') as int
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+
+sourceSets {
+	main {
+		java {
+			srcDirs = ["$src/main/java", "$src/forge/java", "$src/forge_bus$forgeBus/java", "$src/forge_${compat}_bus${forgeBus}/java"]
+		}
+		resources {
+			srcDirs = ["$src/main/resources", "$src/forge/resources"]
+		}
+	}
+}
+
+// ./gradlew -p forge runClient starts the game with the mod, for checking it loads.
+minecraft {
+	runs {
+		register('client') {
+			workingDir = layout.buildDirectory.dir('run').get().asFile
+			// From class folders there is no jar manifest to name the mixin config, so it is passed here; verbose Mixin
+			// logging lists every class the mods change.
+			args('--mixin.config', 'ragdollstuff.mixins.json')
+			jvmArgs('-Dmixin.debug.verbose=true')
+			// -Pselftest makes the game create a world, kill some mobs and the player, log SELFTEST lines and quit (see SelfTest).
+			if (project.hasProperty('selftest')) {
+				jvmArgs('-Dragdollstuff.selftest=true')
+			}
+		}
+	}
+}
+
+repositories {
+	minecraft.mavenizer(it)
+	maven fg.forgeMaven
+	maven fg.minecraftLibsMaven
+	mavenCentral()
+}
+
+// Forge bundles MixinExtras, which the mixins use, only from Forge 60 (Minecraft 1.21.10). -Pbundle_mixinextras packs
+// MixinExtras's own Forge jar inside the mod jar (META-INF/jarjar), the way Forge loads a library a mod brings.
+def bundleMixinExtras = project.hasProperty('bundle_mixinextras')
+def mixinExtras = 'io.github.llamalad7:mixinextras-forge:0.5.0'
+configurations {
+	bundled {
+		transitive = false
+	}
+}
+
+dependencies {
+	implementation minecraft.dependency("net.minecraftforge:forge:${project.forge_version}")
+	implementation files(libraryJar)
+	if (bundleMixinExtras) {
+		// The Forge jar keeps MixinExtras itself nested inside; the mod compiles against the plain library.
+		compileOnly 'io.github.llamalad7:mixinextras-common:0.5.0'
+		implementation mixinExtras
+		bundled mixinExtras
+	}
+}
+
+// Forge for Minecraft 1.21 gets a newer jopt-simple from the game's libraries, whose module has another name, and a
+// development run then stops before any mod loads. The version Forge asks for is the one it can start with.
+if (project.forge_version.startsWith('1.21-51.')) {
+	configurations.configureEach {
+		resolutionStrategy.force 'net.sf.jopt-simple:jopt-simple:5.0.4'
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+}
+
+// Forge loads a mod's own resources (its translations, its icon) as a resource pack, which needs a pack.mcmeta; without
+// one it shows a loading error and leaves them out. The format is the one Forge's own jar uses for that version (Forge
+// does not hold a mod's pack to it); it changed shape in Forge 59 (Minecraft 1.21.9).
+def forgeMajor = (project.forge_version.split('-')[1].tokenize('.')[0]) as int
+def packFormat = forgeMajor <= 52 ? '"pack_format": 48' : forgeMajor <= 54 ? '"pack_format": 61' : forgeMajor == 55 ? '"pack_format": 71'
+		: forgeMajor <= 58 ? '"pack_format": 81' : forgeMajor <= 60 ? '"min_format": 88, "max_format": 88' : forgeMajor == 61 ? '"min_format": [94, 1], "max_format": 94'
+		: forgeMajor <= 64 ? '"min_format": [101, 1], "max_format": 101' : '"min_format": [121, 0], "max_format": 121'
+def packMeta = layout.buildDirectory.file('generated/packmeta/pack.mcmeta')
+def writePackMeta = tasks.register('writePackMeta') {
+	def text = '{\n  "pack": {\n    "description": "Ragdoll Stuff resources",\n    ' + packFormat + '\n  }\n}\n'
+	inputs.property 'text', text
+	outputs.file packMeta
+	doLast {
+		def file = packMeta.get().asFile
+		file.parentFile.mkdirs()
+		file.text = text
+	}
+}
+
+processResources {
+	def props = [version: project.mod_version, minecraftRange: project.minecraft_range, forgeRange: project.forge_range,
+			libraryVersion: project.library_version]
+	inputs.properties props
+	from(writePackMeta)
+	inputs.property 'filterRevision', 6
+	filesMatching('META-INF/mods.toml') {
+		expand props
+	}
+	// Forge ships stock Mixin 0.8.7, which knows compatibility levels up to JAVA_21 and rejects JAVA_25.
+	filesMatching('ragdollstuff.mixins.json') {
+		filter { it.replace('"JAVA_25"', '"JAVA_21"') }
+	}
+}
+
+jar {
+	// The library goes inside the jar, the way Forge loads a library a mod brings: META-INF/jarjar and a list of them.
+	def libraryVersion = project.library_version
+	def metadata = layout.buildDirectory.file('jarjar/metadata.json')
+	from(libraryJar) {
+		into 'META-INF/jarjar'
+		rename { 'frostfleee-library-modules.jar' }
+	}
+	from(metadata) {
+		into 'META-INF/jarjar'
+	}
+	doFirst {
+		def file = metadata.get().asFile
+		file.parentFile.mkdirs()
+		file.text = """{
+  "jars": [
+    { "identifier": { "group": "com.frostfleee", "artifact": "frostfleee-library-modules" }, "version": { "range": "[${libraryVersion},)", "artifactVersion": "${libraryVersion}" }, "path": "META-INF/jarjar/frostfleee-library-modules.jar", "isObfuscated": false }
+  ]
+}
+"""
+	}
+	manifest {
+		attributes('MixinConfigs': 'ragdollstuff.mixins.json')
+	}
+	from("$src/../LICENSE") {
+		rename { "${it}_ragdollstuff" }
+	}
+}
