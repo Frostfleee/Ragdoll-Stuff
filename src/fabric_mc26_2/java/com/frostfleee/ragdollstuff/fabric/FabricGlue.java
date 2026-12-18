@@ -20,7 +20,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/** Fabric's events, network and keys for Minecraft 26.2 and later. */
+/** Fabric's events, network and keys for Minecraft 26.1 and later. */
 final class FabricGlue {
 	/** Every message, both ways, travels in this one payload: the library writes and reads what is inside. */
 	record Payload(byte[] data) implements CustomPacketPayload {
@@ -33,13 +33,13 @@ final class FabricGlue {
 		}
 	}
 
-	/** GLFW's code for the R key (a letter's code is its capital's ASCII code). */
-	private static final int KEY_R = 82;
 
 	private FabricGlue() {
 	}
 
 	static void common() {
+		net.minecraft.core.Registry.register(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE, com.frostfleee.ragdollstuff.StuffEntities.PLAYER_CORPSE_KEY,
+				com.frostfleee.ragdollstuff.StuffEntities.make());
 		PayloadTypeRegistry.clientboundPlay().register(Payload.TYPE, Payload.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(Payload.TYPE, Payload.CODEC);
 		RagdollStuff.sender = (player, bytes) -> {
@@ -61,8 +61,10 @@ final class FabricGlue {
 	}
 
 	static void client() {
+		StuffClient.setUp();
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
-		StuffClient.ragdollKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category));
+		StuffClient.ragdollKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ragdollstuff.ragdoll", StuffClient.keyCode("r"), category));
+		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category));
 		StuffClient.sender = bytes -> {
 			if (ClientPlayNetworking.canSend(Payload.TYPE)) {
 				ClientPlayNetworking.send(new Payload(bytes));
@@ -71,6 +73,7 @@ final class FabricGlue {
 		ClientPlayNetworking.registerGlobalReceiver(Payload.TYPE, (payload, context) -> StuffClient.onMessage(payload.data()));
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, minecraft) -> StuffClient.onJoin());
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, minecraft) -> StuffClient.onLeave());
+		ClientTickEvents.START_CLIENT_TICK.register(StuffClient::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(StuffClient::onTick);
 	}
 }

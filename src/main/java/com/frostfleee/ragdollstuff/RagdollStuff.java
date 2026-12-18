@@ -70,8 +70,10 @@ public final class RagdollStuff {
 		/** The players told about this body, who must hear when it ends. */
 		final Set<ServerPlayer> told = new HashSet<>();
 		final List<Entity> drops = new ArrayList<>();
-		/** The holder the players were last told of: an entity id, or -1. */
-		int toldHolder = -1;
+		/** Who the players were last told holds each part (an entity id, or -1), or null for nobody. */
+		int[] toldHolders;
+		/** Which parts they were last told are still joined (see ServerRagdoll.pieces). */
+		int[] toldPieces;
 		/** A player who asked to stand up: they do once the body settles. */
 		boolean wantsUp;
 		/** Where a dead mob stood when it died: drops that land there in the next ticks ride the body. */
@@ -89,6 +91,10 @@ public final class RagdollStuff {
 		if (deathBodiesAvailable() && !com.frostfleee.lib.core.DeathSettings.available()) {
 			LOGGER.info(com.frostfleee.lib.core.DeathSettings.loadFile(configDirectory));
 		}
+		// A player corpse brought back (saved, its owner away) is made from its own entity, which has a player's shape.
+		com.frostfleee.lib.rig.RigBook.shapedLikeAPlayer(GameApi.PLAYER_CORPSE.toString());
+		// A corpse with a player's items is safe in lava, whole or in parts.
+		ServerRagdolls.lavaproof = ragdoll -> PlayerCorpses.of(ragdoll) != null;
 		ServerRagdolls.listener = new ServerRagdolls.Listener() {
 			@Override
 			public void started(ServerRagdoll ragdoll) {
@@ -108,6 +114,7 @@ public final class RagdollStuff {
 				}
 				state.told.clear();
 				releaseDrops(ragdoll, state);
+				PlayerCorpses.ended(ragdoll);
 				if (ragdoll.living) {
 					restore(ragdoll, state);
 				}
@@ -179,9 +186,23 @@ public final class RagdollStuff {
 		return com.frostfleee.lib.server.Corpses.allowed(entity, com.frostfleee.lib.core.DeathSettings.get());
 	}
 
+	/**
+	 * Whether this dying player's items go into their corpse (Lootable Player Corpses): they will get a corpse here,
+	 * which a player with the mod sees. Asked as the game is about to drop their inventory (keepInventory off).
+	 */
+	public static boolean lootableCorpse(ServerPlayer player) {
+		return StuffConfig.get().lootablePlayerCorpses && deathBodiesAvailable() && player.level() instanceof ServerLevel
+				&& corpseAllowed(player) && watched(player);
+	}
+
 	/** A mob or player died (after its drops were made). */
 	public static void onDeath(LivingEntity entity, DamageSource source) {
+		// A player's items taken for their corpse (see PlayerCorpses): they go on the ground after all if no corpse is made.
+		net.minecraft.world.item.ItemStack[] taken = entity instanceof Player dead ? PlayerCorpses.claim(dead) : null;
 		if (!deathBodiesAvailable() || !(entity.level() instanceof ServerLevel) || keepsVanillaDeath(entity) || !corpseAllowed(entity) || !watched(entity)) {
+			if (taken != null) {
+				PlayerCorpses.spill((Player) entity, taken);
+			}
 			ServerRagdoll limp = ServerRagdolls.of(entity);
 			if (limp != null) {
 				ServerRagdolls.end(limp);
@@ -200,9 +221,21 @@ public final class RagdollStuff {
 			ServerRagdolls.end(limp);
 		}
 		makeRoom(entity.level(), com.frostfleee.lib.core.DeathSettings.get().maxActiveRagdolls);
-		ServerRagdoll ragdoll = ServerRagdolls.start(entity, false);
+		// A corpse with items is a mannequin of its own (it outlives the player, who respawns with the same entity id):
+		// the body takes the mannequin's id.
+		PlayerCorpses.Corpse corpse = taken != null ? PlayerCorpses.prepare((Player) entity, taken) : null;
+		if (taken != null && corpse == null) {
+			PlayerCorpses.spill((Player) entity, taken);
+		}
+		ServerRagdoll ragdoll = corpse != null ? ServerRagdolls.start(entity, false, corpse.mannequin().getId()) : ServerRagdolls.start(entity, false);
 		if (ragdoll == null) {
+			if (corpse != null) {
+				PlayerCorpses.abandon(corpse, (Player) entity);
+			}
 			return;
+		}
+		if (corpse != null) {
+			PlayerCorpses.attach(corpse, ragdoll);
 		}
 		if (pose != null) {
 			// Each part where the limp body's lies (a corpse with knees has its limbs in halves: each half where its limb was).
@@ -340,11 +373,23 @@ public final class RagdollStuff {
 			if (count < maxBodies) {
 				return;
 			}
-			if (!ragdoll.living) {
+			if (!ragdoll.living && PlayerCorpses.of(ragdoll) == null) {
+				// Never a corpse with a player's items: it lasts its own time.
 				ServerRagdolls.end(ragdoll);
 				count--;
 			}
 		}
+	}
+
+	/** A corpse with items came back (its chunk loaded again): every player with the mod near it hears of it. */
+	static void announceCorpse(ServerRagdoll ragdoll) {
+		announce(ragdoll, state(ragdoll));
+	}
+
+	/** Who holds the body, part by part. */
+	private static byte[] held(ServerRagdoll ragdoll, int[] holders) {
+		ServerRagdoll.Grip any = ragdoll.anyGrip();
+		return RagdollMessages.held(ragdoll.entityId, any == null ? -1 : any.player.getId(), holders);
 	}
 
 	/** Tells every player with the mod near the body that it starts. */
@@ -353,10 +398,27 @@ public final class RagdollStuff {
 			return;
 		}
 		byte[] message = RagdollMessages.start(ragdoll.entityId, ragdoll.living, ragdoll.keys, ragdoll.pose());
-		Vec3 torso = ragdoll.torso();
+		// Parts that came off (Ragdoll Deaths' Dismemberment): each player bleeds from them by their own Blood setting.
+		byte[] cut = ragdoll.cuts.length > 0 ? RagdollMessages.cut(ragdoll.entityId, ragdoll.partsOff()) : null;
+		byte[] apart = null;
+		if (!ragdoll.living) {
+			state.toldPieces = ragdoll.pieces();
+			apart = RagdollMessages.apart(ragdoll.entityId, state.toldPieces);
+		}
+		PlayerCorpses.Corpse corpse = PlayerCorpses.of(ragdoll);
 		for (ServerPlayer player : level.players()) {
-			if (MODDED.contains(player.getUUID()) && player.distanceToSqr(torso) < SYNC_DISTANCE * SYNC_DISTANCE) {
+			if (MODDED.contains(player.getUUID()) && ragdoll.distanceToSqr(player.position()) < SYNC_DISTANCE * SYNC_DISTANCE) {
+				if (corpse != null) {
+					// Who the corpse is, first: the client makes the player it is drawn as.
+					send(player, PlayerCorpses.message(corpse, player));
+				}
 				send(player, message);
+				if (cut != null) {
+					send(player, cut);
+				}
+				if (apart != null) {
+					send(player, apart);
+				}
 				state.told.add(player);
 			}
 		}
@@ -370,7 +432,7 @@ public final class RagdollStuff {
 	 * half does not exist; the gate runs it once without Ragdoll Deaths and once with it.
 	 */
 	private static final boolean SERVER_TEST = Boolean.getBoolean("ragdollstuff.servertest");
-	private static int serverTestTicks;
+	private static int serverTestTicks, serverTestWaits;
 	private static ServerRagdoll serverTestBody;
 	private static double serverTestStartY, serverTestFell, serverTestThrown, serverTestLyingAt = Double.NaN;
 	private static net.minecraft.world.phys.Vec3 serverTestBlastFrom;
@@ -403,6 +465,13 @@ public final class RagdollStuff {
 			serverTestCommand(level, "forceload add 0 0");
 			// The test world is saved: zombies left from an earlier run are not this run's.
 			serverTestCommand(level, "kill @e[tag=ragdollstuff_servertest]");
+		} else if (serverTestTicks == 40 && serverTestWaits < 600 && !level.isPositionEntityTicking(new net.minecraft.core.BlockPos(0, 0, 0))) {
+			// A new world: the forced chunk's mobs are not loaded yet, and a zombie summoned there was not found where it was
+			// put (the gate of 2026-12-18). The test waits for them, at most 30 seconds, and the steps after keep their spacing.
+			if (serverTestWaits++ == 0) {
+				LOGGER.info("SERVERTEST waiting for the world's centre to load");
+			}
+			serverTestTicks--;
 		} else if (serverTestTicks == 40) {
 			// A zombie high above the ground at the world's centre, so its body has a long way to fall. Summoned by
 			// command, which reads the same on every game version; it cannot be hurt, so the explosion leaves it be.
@@ -493,6 +562,8 @@ public final class RagdollStuff {
 	/** Every server tick, for each level: the bodies move, limp mobs follow their bodies, and players hear of it. */
 	public static void onLevelTick(ServerLevel level) {
 		serverTest(level);
+		tellRulesIfChanged(level);
+		PlayerCorpses.bringBack(level);
 		List<ServerRagdoll> ragdolls = ServerRagdolls.in(level);
 		if (ragdolls.isEmpty()) {
 			return;
@@ -521,33 +592,64 @@ public final class RagdollStuff {
 					ending.add(ragdoll);
 					continue;
 				}
+			} else if (PlayerCorpses.of(ragdoll) != null) {
+				// A corpse with a player's items lasts its own time, whatever Ragdoll Deaths' lifetimes say; safe in lava.
+				if (PlayerCorpses.tick(PlayerCorpses.of(ragdoll))) {
+					ending.add(ragdoll);
+					continue;
+				}
 			} else if (com.frostfleee.lib.server.Corpses.expired(ragdoll, com.frostfleee.lib.core.DeathSettings.get())) {
 				// Ragdoll Deaths' Body Lifetime, Player Body Until Respawn and Sink in Lava.
 				ending.add(ragdoll);
 				continue;
 			}
 			// Who holds it: everyone near hears when that changes (picked up, let go, or dropped by walking away).
-			int holder = ragdoll.holder == null ? -1 : ragdoll.holder.getId();
-			if (holder != state.toldHolder) {
-				state.toldHolder = holder;
-				byte[] message = RagdollMessages.held(ragdoll.entityId, holder);
+			int[] holders = ragdoll.holders();
+			if (!java.util.Arrays.equals(holders, state.toldHolders)) {
+				state.toldHolders = holders;
+				byte[] message = held(ragdoll, holders);
 				for (ServerPlayer player : state.told) {
 					send(player, message);
 				}
 			}
+			// A corpse that came apart (a skeleton landing), or lost a part for good: each part is on its own from now on.
+			if (!ragdoll.living) {
+				int[] pieces = ragdoll.pieces();
+				if (!java.util.Arrays.equals(pieces, state.toldPieces)) {
+					state.toldPieces = pieces;
+					byte[] message = RagdollMessages.apart(ragdoll.entityId, pieces);
+					for (ServerPlayer player : state.told) {
+						send(player, message);
+					}
+				}
+			}
+			// A corpse lit or put out: everyone told of it hears (a dead player watching it gets no entity data).
+			PlayerCorpses.Corpse burnt = PlayerCorpses.of(ragdoll);
+			if (burnt != null && burnt.burning != burnt.toldBurning) {
+				for (ServerPlayer player : state.told) {
+					send(player, PlayerCorpses.message(burnt, player));
+				}
+				burnt.toldBurning = burnt.burning;
+			}
 			followDrops(ragdoll, state);
 			if (!ragdoll.asleep() || ragdoll.age <= 2) {
 				// Players who came near since it started hear of it now; everyone near gets its pose.
-				Vec3 torso = ragdoll.torso();
 				for (ServerPlayer player : level.players()) {
-					boolean near = player.distanceToSqr(torso) < SYNC_DISTANCE * SYNC_DISTANCE;
+					boolean near = ragdoll.distanceToSqr(player.position()) < SYNC_DISTANCE * SYNC_DISTANCE;
 					if (!near || !MODDED.contains(player.getUUID())) {
 						continue;
 					}
 					if (state.told.add(player)) {
+						PlayerCorpses.Corpse corpse = PlayerCorpses.of(ragdoll);
+						if (corpse != null) {
+							send(player, PlayerCorpses.message(corpse, player));
+						}
 						send(player, RagdollMessages.start(ragdoll.entityId, ragdoll.living, ragdoll.keys, ragdoll.pose()));
-						if (state.toldHolder >= 0) {
-							send(player, RagdollMessages.held(ragdoll.entityId, state.toldHolder));
+						if (state.toldPieces != null) {
+							send(player, RagdollMessages.apart(ragdoll.entityId, state.toldPieces));
+						}
+						if (state.toldHolders != null) {
+							send(player, held(ragdoll, state.toldHolders));
 						}
 					} else {
 						moved.computeIfAbsent(player, p -> new ArrayList<>()).add(ragdoll);
@@ -636,6 +738,7 @@ public final class RagdollStuff {
 				case RagdollMessages.HELLO -> {
 					if (in.readInt() == RagdollMessages.VERSION) {
 						MODDED.add(player.getUUID());
+						send(player, RagdollMessages.rules(rules()));
 					}
 				}
 				case RagdollMessages.TOGGLE -> toggle(player);
@@ -650,11 +753,10 @@ public final class RagdollStuff {
 					int body = in.readUnsignedShort();
 					push(player, id, body, in.readFloat(), in.readFloat(), in.readFloat());
 				}
+				case RagdollMessages.LOOT -> PlayerCorpses.loot(player, in.readInt());
 				case RagdollMessages.DROP -> {
 					for (ServerRagdoll ragdoll : ServerRagdolls.in(player.level())) {
-						if (ragdoll.holder == player) {
-							ServerRagdolls.drop(ragdoll);
-						}
+						ServerRagdolls.drop(ragdoll, player);
 					}
 				}
 				default -> {
@@ -695,7 +797,7 @@ public final class RagdollStuff {
 			return null;
 		}
 		for (ServerRagdoll ragdoll : ServerRagdolls.in(player.level())) {
-			if (ragdoll.entityId == entityId && ragdoll.entity != player && body >= 0 && body < ragdoll.bodies.length) {
+			if (ragdoll.entityId == entityId && ragdoll.entity != player && body >= 0 && body < ragdoll.bodies.length && !ragdoll.bodies[body].gone) {
 				if (!(ragdoll.living ? StuffConfig.get().bodyInteractions : com.frostfleee.lib.core.DeathSettings.get().bodyInteractions)) {
 					return null;
 				}
@@ -707,13 +809,61 @@ public final class RagdollStuff {
 		return null;
 	}
 
-	/** Left mouse button held on a body: the player holds it by that part, unless someone else already does. */
+	/** The rules for handling bodies that each modded client is told (see RagdollMessages.Rules). */
+	private static RagdollMessages.Rules rules() {
+		return new RagdollMessages.Rules(StuffConfig.get().carryOthersCorpses);
+	}
+
+	/** The rules each modded player was last told. */
+	private static RagdollMessages.Rules toldRules;
+
+	/** The settings changed (in the game's settings screen, on a server only by a restart): every modded player is told. */
+	private static void tellRulesIfChanged(ServerLevel level) {
+		if (level != level.getServer().overworld() || level.getGameTime() % 20 != 0) {
+			return;
+		}
+		RagdollMessages.Rules now = rules();
+		if (now.equals(toldRules)) {
+			return;
+		}
+		toldRules = now;
+		for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+			if (MODDED.contains(player.getUUID())) {
+				send(player, RagdollMessages.rules(now));
+			}
+		}
+	}
+
+	/**
+	 * Whose corpse this is, if a player's: a corpse with items (its owner), or a dead player's own body. Null for a mob's
+	 * corpse and for anyone alive (a living ragdoll).
+	 */
+	static java.util.UUID corpseOwner(ServerRagdoll ragdoll) {
+		PlayerCorpses.Corpse corpse = PlayerCorpses.of(ragdoll);
+		if (corpse != null) {
+			return corpse.owner;
+		}
+		return !ragdoll.living && ragdoll.entity instanceof Player dead ? dead.getUUID() : null;
+	}
+
+	/** Carry Others' Corpses: whether this player may hold this body (off: another player's corpse is not theirs to hold). */
+	static boolean mayCarry(Player player, ServerRagdoll ragdoll) {
+		return mayCarry(player.getUUID(), ragdoll);
+	}
+
+	/** The same, by the player's UUID (public for the self-test, which asks it for a player who is not there). */
+	public static boolean mayCarry(java.util.UUID player, ServerRagdoll ragdoll) {
+		java.util.UUID owner = corpseOwner(ragdoll);
+		return owner == null || owner.equals(player) || StuffConfig.get().carryOthersCorpses;
+	}
+
+	/** Left mouse button held on a body: the player holds it by that part, unless someone else already does (a part that came off has a holder of its own). */
 	private static void grab(ServerPlayer player, int entityId, int body, float distance) {
 		ServerRagdoll ragdoll = handled(player, entityId, body);
-		if (ragdoll != null) {
+		if (ragdoll != null && mayCarry(player, ragdoll)) {
 			for (ServerRagdoll other : ServerRagdolls.in(player.level())) {
-				if (other.holder == player && other != ragdoll) {
-					ServerRagdolls.drop(other);
+				if (other != ragdoll) {
+					ServerRagdolls.drop(other, player);
 				}
 			}
 			ServerRagdolls.hold(ragdoll, player, body, distance);
@@ -724,32 +874,25 @@ public final class RagdollStuff {
 	private static void push(ServerPlayer player, int entityId, int body, float dx, float dy, float dz) {
 		ServerRagdoll ragdoll = handled(player, entityId, body);
 		double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-		if (ragdoll == null || ragdoll.holder != null && ragdoll.holder != player || !(length > 0.5 && length < 1.5)) {
+		Player holder = ragdoll == null ? null : ragdoll.holderOf(body);
+		if (ragdoll == null || holder != null && holder != player || !(length > 0.5 && length < 1.5)) {
 			return;
 		}
-		double mass = 0.0;
-		for (var b : ragdoll.bodies) {
-			mass += b.mass;
-		}
-		var part = ragdoll.bodies[body];
-		// The whole body is lifted a little and sent the way the player looks; the part pushed takes a hit on top, so the
-		// body turns and tumbles. The same shove as on a body a client runs (see Shove).
-		double[] shove = com.frostfleee.lib.physics.Shove.speed(dx / length, dy / length, dz / length);
-		ragdoll.push(shove[0], shove[1], shove[2]);
-		double hit = com.frostfleee.lib.physics.Shove.HIT;
-		ragdoll.hit(dx / length * mass * hit, dy / length * mass * hit, dz / length * mass * hit, part.x, part.y, part.z);
+		// The body is lifted a little and sent the way the player looks; the part pushed takes a hit on top, so the body
+		// turns and tumbles. Parts that came off stay where they lie. The same shove as on a body a client runs.
+		ragdoll.shove(body, dx / length, dy / length, dz / length);
 		ragdoll.stillTicks = 0;
 	}
 
 	/** A player left: forget them, and let go of anything they held. */
 	public static void onLeave(ServerPlayer player) {
 		MODDED.remove(player.getUUID());
+		// Their corpses with items go with them, and come back when they do.
+		PlayerCorpses.ownerLeft(player);
 		for (ServerRagdoll ragdoll : List.copyOf(ServerRagdolls.in(player.level()))) {
 			state(ragdoll).told.remove(player);
-			if (ragdoll.holder == player) {
-				ServerRagdolls.drop(ragdoll);
-			}
-			if (ragdoll.entity == player) {
+			ServerRagdolls.drop(ragdoll, player);
+			if (ragdoll.entity == player && PlayerCorpses.of(ragdoll) == null) {
 				ServerRagdolls.end(ragdoll);
 			}
 		}
@@ -760,6 +903,10 @@ public final class RagdollStuff {
 	}
 
 	public static void onServerStop() {
+		toldRules = null;
+		// Saved first, and forgotten: ending their bodies below must not drop what they hold.
+		PlayerCorpses.stop();
+		CorpseFishing.clear();
 		ServerRagdolls.clearAll();
 		MODDED.clear();
 	}

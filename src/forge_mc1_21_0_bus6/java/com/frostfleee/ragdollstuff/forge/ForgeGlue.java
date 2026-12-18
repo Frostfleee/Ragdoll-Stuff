@@ -35,10 +35,16 @@ final class ForgeGlue {
 
 	private static SimpleChannel channel;
 
+	/** Players dead this tick whose drops are still to come (see the death listener). */
+	private static final java.util.Map<net.minecraft.world.entity.LivingEntity, net.minecraft.world.damagesource.DamageSource> DYING = new java.util.IdentityHashMap<>();
+
 	private ForgeGlue() {
 	}
 
 	static void common(FMLJavaModLoadingContext context) {
+		// The player corpse is an entity type of its own.
+		context.getModEventBus().addListener((net.minecraftforge.registries.RegisterEvent event) -> event.register(net.minecraft.core.registries.Registries.ENTITY_TYPE,
+				helper -> helper.register(com.frostfleee.ragdollstuff.GameApi.PLAYER_CORPSE, com.frostfleee.ragdollstuff.StuffEntities.make())));
 		// Optional both ways: players without the mod can join, and the mod's players can join servers without it.
 		channel = ChannelBuilder.named(ResourceLocation.fromNamespaceAndPath(RagdollStuff.MOD_ID, "sync")).networkProtocolVersion(1).optional().simpleChannel()
 				.messageBuilder(Payload.class)
@@ -59,9 +65,23 @@ final class ForgeGlue {
 				channel.send(new Payload(bytes), PacketDistributor.PLAYER.with(player));
 			}
 		};
-		MinecraftForge.EVENT_BUS.addListener((LivingDeathEvent event) -> {
+		// Forge tells of a death before the dead drop their items; a player's corpse takes those items as the game drops
+		// them (InventoryDropAllMixin), so a player's death is handled once their drops are out, as on Fabric. The last
+		// listener, so a death another mod cancels is never seen.
+		MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, (LivingDeathEvent event) -> {
 			if (!event.getEntity().level().isClientSide()) {
-				RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				if (event.getEntity() instanceof net.minecraft.world.entity.player.Player) {
+					DYING.put(event.getEntity(), event.getSource());
+				} else {
+					RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				}
+			}
+		});
+		// Seen even when another mod cancels the drops.
+		MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, true, (net.minecraftforge.event.entity.living.LivingDropsEvent event) -> {
+			net.minecraft.world.damagesource.DamageSource source = DYING.remove(event.getEntity());
+			if (source != null) {
+				RagdollStuff.onDeath(event.getEntity(), source);
 			}
 		});
 		MinecraftForge.EVENT_BUS.addListener((LivingDamageEvent event) -> {
@@ -73,6 +93,7 @@ final class ForgeGlue {
 		});
 		MinecraftForge.EVENT_BUS.addListener((TickEvent.LevelTickEvent event) -> {
 			if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) {
+				flushDying(level);
 				RagdollStuff.onLevelTick(level);
 			}
 		});
@@ -89,13 +110,29 @@ final class ForgeGlue {
 		MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> RagdollStuff.onServerStop());
 	}
 
+	/** A player who died without dropping anything (Keep Inventory): no drops event came. */
+	private static void flushDying(ServerLevel level) {
+		DYING.entrySet().removeIf(dying -> {
+			if (dying.getKey().level() != level) {
+				return false;
+			}
+			if (dying.getKey().isDeadOrDying()) {
+				RagdollStuff.onDeath(dying.getKey(), dying.getValue());
+			}
+			return true;
+		});
+	}
+
 	static void client(FMLJavaModLoadingContext context) {
 		net.minecraftforge.fml.ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
 				() -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new StuffConfigScreen(parent)));
+		StuffClient.setUp();
 		String category = "key.categories.ragdollstuff";
 		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category);
+		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
 		context.getModEventBus().addListener((RegisterKeyMappingsEvent event) -> {
 			event.register(StuffClient.ragdollKey);
+			event.register(com.frostfleee.ragdollstuff.client.CorpseClient.lootKey);
 		});
 		StuffClient.sender = bytes -> {
 			var connection = Minecraft.getInstance().getConnection();
@@ -106,7 +143,9 @@ final class ForgeGlue {
 		MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn event) -> StuffClient.onJoin());
 		MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> StuffClient.onLeave());
 		MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> {
-			if (event.phase == TickEvent.Phase.END) {
+			if (event.phase == TickEvent.Phase.START) {
+				StuffClient.beforeTick(Minecraft.getInstance());
+			} else if (event.phase == TickEvent.Phase.END) {
 				StuffClient.onTick(Minecraft.getInstance());
 			}
 		});

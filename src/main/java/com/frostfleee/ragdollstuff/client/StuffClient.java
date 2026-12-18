@@ -34,9 +34,23 @@ public final class StuffClient {
 		com.frostfleee.lib.client.BodyHandling.serverGuide = () -> com.frostfleee.ragdollstuff.StuffConfig.get().bodyInteractionsGuide;
 	}
 
+	/**
+	 * The code of a keyboard key by its name ("r"), for a key's default. Looked up, never written as a number: 26.3
+	 * numbers the keys anew (E was 69 and is 8 there), and one jar covers 26.2 and 26.3.
+	 */
+	public static int keyCode(String name) {
+		return com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard." + name).getValue();
+	}
+
+	/** Once, when the game starts. */
+	public static void setUp() {
+		CorpseLook.setUp();
+	}
+
 	/** The client joined a server (or a single player world): tell it this player has the mod. */
 	public static void onJoin() {
 		RemoteRagdolls.clear();
+		CorpseClient.clear();
 		limp = false;
 		com.frostfleee.lib.client.BodyHandling.reset();
 		send(RagdollMessages.hello());
@@ -44,6 +58,7 @@ public final class StuffClient {
 
 	public static void onLeave() {
 		RemoteRagdolls.clear();
+		CorpseClient.clear();
 		restoreCamera(Minecraft.getInstance());
 		limp = false;
 		com.frostfleee.lib.client.BodyHandling.reset();
@@ -51,7 +66,13 @@ public final class StuffClient {
 
 	/** A message from the server. Runs on the client's main thread. */
 	public static void onMessage(byte[] message) {
+		CorpseClient.peek(message);
 		RemoteRagdolls.receive(message);
+	}
+
+	/** At the start of every client tick, before the game handles its keys. */
+	public static void beforeTick(Minecraft minecraft) {
+		CorpseClient.beforeTick(minecraft);
 	}
 
 	/** At the end of every client tick. */
@@ -75,13 +96,45 @@ public final class StuffClient {
 			// The server moves the body; you are held where it lies, so the game sends the server that place.
 			Vec3 torso = remote.torso();
 			if (torso != null) {
-				player.setPos(torso.x, Math.min(torso.y, remote.lowestY()) - 0.2, torso.z);
+				if (limp && heldAt != null && player.position().distanceToSqr(heldAt) > 1.0e-6) {
+					// Moved since last tick by something else: the server sent the player back.
+					snapBacks++;
+				}
+				double y = clear(minecraft, player, torso.x, Math.min(torso.y, remote.lowestY()) - 0.2, torso.z);
+				player.setPos(torso.x, y, torso.z);
 				player.setDeltaMovement(Vec3.ZERO);
+				heldAt = player.position();
 			}
 		} else if (limp) {
 			restoreCamera(minecraft);
+			heldAt = null;
 		}
 		limp = nowLimp;
+	}
+
+	/** Where you were held last tick while limp, to see whether something else moved you. */
+	private static Vec3 heldAt;
+	/** For the self-test: how many times the server sent a limp player back (it made the view flicker). */
+	static int snapBacks;
+	/** The most a limp player is raised to get their hitbox out of the ground. */
+	private static final double MOST_RAISED = 1.5;
+
+	/**
+	 * The lowest height from {@code y} up at which the player's hitbox is in no block. Held inside the ground (the head,
+	 * lying lowest, put the feet under its surface), the server refused each move as into a block and sent the player
+	 * back, and the view flickered between the two places every tick.
+	 */
+	private static double clear(Minecraft minecraft, LocalPlayer player, double x, double y, double z) {
+		if (minecraft.level == null) {
+			return y;
+		}
+		var size = player.getDimensions(player.getPose());
+		for (double up = 0.0; up <= MOST_RAISED; up += 0.05) {
+			if (minecraft.level.noCollision(player, size.makeBoundingBox(x, y + up, z))) {
+				return y + up;
+			}
+		}
+		return y;
 	}
 
 	private static void restoreCamera(Minecraft minecraft) {

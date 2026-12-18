@@ -17,11 +17,11 @@ It does not look at the pictures and tries a dedicated server only on Fabric: th
 
 ## 1. New in 1.0.0
 
-**Dedicated server** (Fabric, NeoForge and Forge, each with two players who have the mod and one who does not)
-- [ ] Kill a zombie: both modded players see one body falling the same way, at the same place; the player without the mod sees the vanilla death and can keep playing
+**Dedicated server** (Fabric, NeoForge and Forge, each with two players who have the mod, and one who does not try to join)
+- [ ] The player without the mod is refused at joining (the server has the `ragdollstuff:player_corpse` entity), with a message saying the mod is missing
+- [ ] Kill a zombie: both modded players see one body falling the same way, at the same place
 - [ ] The modded players press R: each goes ragdoll, falls, and gets up with R again once settled; the others see the body, not a standing player
 - [ ] Ragdoll Stuff alone (no Ragdoll Deaths), single player: jump off a 10-block drop and press R, then look up and down while you lie there: your body is in one piece (not spread apart in a stiff T-pose), and the view behind you does not zoom in and out
-- [ ] The player without the mod presses R: nothing happens; a creeper explosion next to them does not turn them into ragdolls
 - [ ] `config/ragdollstuff.json` on the server: set `"allMobs": false`, restart: no mob is knocked limp, players still go ragdoll; with Ragdoll Deaths, killed mobs still get corpses (those follow its settings)
 - [ ] Without Ragdoll Deaths on the server (NeoForge and Forge too): a killed zombie dies the vanilla way for everyone; a creeper next to a cow still turns it into a ragdoll. With Ragdoll Deaths added to the server: killed zombies become bodies again
 - [ ] TNT and a wind charge next to bodies lying on the server: every player sees them thrown the same way; a piston pushes a body, a soul sand bubble column lifts one
@@ -57,8 +57,53 @@ It does not look at the pictures and tries a dedicated server only on Fabric: th
 - [ ] Ragdoll Deaths 1.2.2-beta next to this: the game refuses to start, naming Ragdoll Deaths 1.2.2 as needed
 
 **Settings screen**
-- [ ] Every setting has a name and tooltip in all 25 languages; the list of mobs shows each mob's name and switches it
+- [ ] Every setting has a name and tooltip in all 25 languages; Never Ragdoll takes ids separated by commas (a bare name means minecraft:), starts with minecraft:sulfur_cube, and a mob in it never goes limp
 - [ ] With Ragdoll Deaths too: Blood and Stuck Arrows show on the server's bodies, and every death has one body, not two
+
+## 2. New in 1.0.1
+
+Ragdoll Deaths' Dismemberment. The self-test turns it on, kills a zombie (step 872) and needs its corpse to lose five parts on the server and this player to hear which (`dismemberment cuts off heads and limbs`). It does not look at the body:
+
+- [ ] With Ragdoll Deaths 1.2.3 on both sides and its Dismemberment on, kill a zombie and a cow: the head, arms and legs come off the corpse and lie loose; a second player sees the same parts in the same places
+- [ ] The corpse's limbs that came off flop and come to rest within a second; none spins, whips at its knee or elbow, or rolls away
+- [ ] Two players, Dismemberment on, a zombie's and a skeleton's corpse: one carries the torso far away, the other can still hold, carry and push every part left; both can hold a part of the same corpse at once; a part someone else holds is outlined red, the others white. The self-test does it with one player (`loose parts each a thing of their own`)
+- [ ] Only the part looked at or held is outlined, and each part goes in its own puff at the end, for both players
+- [ ] With Blood on too: blood sprays from each cut when it dies (a player with Blood off sees none)
+- [ ] On a dedicated server, `"dismemberment": true` in its `config/ragdolldeaths.json`: corpses lose their limbs for every player, whatever each player's own Dismemberment says
+- [ ] Blood on, Ragdoll Deaths 1.2.3 on both sides: a cow corpse's legs each show their own blood, not the same splotches on every leg
+- [ ] Go limp (R) in a soul sand bubble column one block wide, as a player, and make a zombie go limp in one: each body rises with the bubbles
+
+Fabric API inside the jars (from the library, made for each game version). The Quilt runs of the self-test have no Fabric API or Mod Menu, on the newest and the oldest version of each group (`EDGES=1 ./selftest-all.sh quilt edge`). On 1.21 and 1.21.1, Fabric and Quilt take hits with `LivingHurtMixin` (Fabric API for 1.21 has no `AFTER_DAMAGE`); the self-test's limp cow and player need it.
+
+- [ ] Each Fabric and each Quilt jar alone in a fresh `mods` folder (with Ragdoll Deaths), no Fabric API, on a server and on a player: the game starts, the settings show their names, not keys, and R makes you go limp
+- [ ] Fabric and Quilt on Minecraft 1.21 (not 1.21.1): the game starts, and a hard hit makes a zombie go limp
+- [ ] With the newest Fabric API for that game version next to it: the same
+
+Corpses hit hard (`PhysicsWorld.projectSwing`). The library's `BlastSettleTest` throws 600 lying zombies, cows and skeletons each with a blast: no zombie or cow may end with a limb folded past its stop. The self-test fails when one body keeps shaking, or on more than eight jolts in a game (limbs of one body jolting in one tick, as on landing, count once), and its result says how many there were. By hand:
+
+- [ ] Blow up lying zombies, skeletons and cows with TNT, ten or more at a time, several times: every body goes still within a few seconds, no leg stays folded through its body, and none jumps or climbs a wall as a leg swings back out (a whole skeleton balanced on its head may still swing a leg now and then)
+
+## 3. Player corpses, burning corpses (1.0.1)
+
+Lootable player corpses. The self-test kills the player with keepInventory off and needs: no items dropped, the corpse holding every slot, drawn as a stand-in in the player's skin while they are dead (seen in at least 4 samples), the loot screen opening on Loot with the corpse's model drawn (300 pixels or more), shift-click taking the apples and putting them back. Burning corpses: the player dies burning, the corpse must still burn past the player's fire time, on the server and as drawn, and water must put it out for this client too. By hand:
+
+- [ ] Die with a full inventory, respawn, walk back and press E at your corpse: every item is in its slot, the armor shows on it, and taking items works with the mouse and shift-click
+- [ ] A second player cannot loot it; with `lootOthersCorpses` on they can
+- [ ] Leave the area so its chunk unloads and come back: the corpse is there with its items; after 5 minutes its items drop
+- [ ] Die burning in lava's edge: your corpse keeps burning while you watch; push it into water: the flames go out for both players
+- [ ] Hold and push a skeleton's bone or a cut limb (Dismemberment on): no other part moves
+- [ ] On 1.21.1 and 1.21.8 (no mannequin there: the corpse is Ragdoll Stuff's own stand-in player): the corpse lies in your skin with your skin layers and armor, shows no name above it, and the loot screen's panel, slots and model look like the game's own; on Forge 1.21.9 and 26.3: dying and looting work as on Fabric
+
+## 4. Corpses saved with the world, Carry Others' Corpses, Fishable Corpses (1.0.1)
+
+The self-test's corpse (steps 1026 to 1060) is taken away as if its owner left the game, and must come back where it lay with its items and the time it had (`away with its owner`). It is saved to `data/ragdollstuff_corpses.dat` in the world's folder, all corpses are forgotten and read back from the file, and it must come back with its items, name, skin layers and helmet (`saved with the world`). With `carryOthersCorpses` off, the server must refuse another player's hold and allow its owner's, and this client must be told within a second (`carry others' corpses`). Then a killed zombie's corpse is hooked by a fishing hook coming down on it and reeled in: it must be caught, cost the rod 5, and come at least a block nearer (`fishing reels corpses in`). It does not close the world, play with two players, or cast a rod by hand:
+
+- [ ] Die with items, close the world (or stop the server) and open it again: your corpse is there, with its items and skin; its 5 minutes went on from where they were
+- [ ] On a server, die and leave: the corpse is gone for others; come back: it is where it lay, and its time did not run out while you were away. Stop the server while you are away: it comes back when you next join
+- [ ] `carryOthersCorpses` off on a server: a second player sees no Hold on your corpse and clicking it does nothing; you can still hold it; turning it back on works without rejoining
+- [ ] Cast a fishing rod at a zombie's corpse and at a player's corpse: the bobber sticks to the part it hit and moves with it; reeling in pulls the corpse toward you, and the rod loses durability; with `fishableCorpses` off the bobber passes through
+- [ ] Die with items and Dismemberment on, carry an arm of your corpse away, reopen the world: the corpse is there in the same parts, where they lay, and the items are in it
+- [ ] The settings' Player Corpses section shows the 4 switches with their tooltips, in your language
 
 ## Reporting
 

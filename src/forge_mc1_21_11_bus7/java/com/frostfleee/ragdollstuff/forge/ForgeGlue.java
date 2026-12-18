@@ -1,27 +1,37 @@
 package com.frostfleee.ragdollstuff.forge;
 
+import com.frostfleee.ragdollstuff.GameApi;
 import com.frostfleee.ragdollstuff.RagdollStuff;
+import com.frostfleee.ragdollstuff.StuffEntities;
+import com.frostfleee.ragdollstuff.client.CorpseClient;
 import com.frostfleee.ragdollstuff.client.StuffClient;
 import com.frostfleee.ragdollstuff.client.StuffConfigScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.eventbus.api.listener.Priority;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.network.ChannelBuilder;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.SimpleChannel;
+import net.minecraftforge.registries.RegisterEvent;
 
 /** Forge's events, network and keys for Minecraft 1.21.11 (Forge 61). */
 final class ForgeGlue {
@@ -29,15 +39,17 @@ final class ForgeGlue {
 	record Payload(byte[] data) {
 	}
 
-	/** GLFW's code for the R key (a letter's code is its capital's ASCII code). */
-	private static final int KEY_R = 82;
 
 	private static SimpleChannel channel;
+	/** Players dead this tick whose drops are still to come (see the death listener). */
+	private static final java.util.Map<LivingEntity, DamageSource> DYING = new java.util.IdentityHashMap<>();
 
 	private ForgeGlue() {
 	}
 
 	static void common(FMLJavaModLoadingContext context) {
+		// The player corpse is an entity type of its own.
+		RegisterEvent.getBus(context.getModBusGroup()).addListener(event -> event.register(Registries.ENTITY_TYPE, GameApi.PLAYER_CORPSE, StuffEntities::make));
 		// Optional both ways: players without the mod can join, and the mod's players can join servers without it.
 		channel = ChannelBuilder.named(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "sync")).networkProtocolVersion(1).optional().simpleChannel()
 				.messageBuilder(Payload.class)
@@ -58,11 +70,25 @@ final class ForgeGlue {
 				channel.send(new Payload(bytes), PacketDistributor.PLAYER.with(player));
 			}
 		};
-		LivingDeathEvent.BUS.addListener(event -> {
+		// Forge tells of a death before the dead drop their items; a player's corpse takes those items as the game drops
+		// them (InventoryDropAllMixin), so a player's death is handled once their drops are out, as on Fabric. The last
+		// listener, so a death another mod cancels is never seen.
+		LivingDeathEvent.BUS.addListener(Priority.LOWEST, event -> {
 			if (!event.getEntity().level().isClientSide()) {
-				RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				if (event.getEntity() instanceof Player) {
+					DYING.put(event.getEntity(), event.getSource());
+				} else {
+					RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				}
 			}
 			return false;
+		});
+		// Seen even when another mod cancels the drops.
+		LivingDropsEvent.BUS.addListener((event, cancelled) -> {
+			DamageSource source = DYING.remove(event.getEntity());
+			if (source != null) {
+				RagdollStuff.onDeath(event.getEntity(), source);
+			}
 		});
 		LivingDamageEvent.BUS.addListener(event -> {
 			// Before the damage is taken: a hit that kills is a death, not a limp body.
@@ -74,6 +100,16 @@ final class ForgeGlue {
 		});
 		TickEvent.LevelTickEvent.Post.BUS.addListener(event -> {
 			if (event.level() instanceof ServerLevel level) {
+				// A player who died without dropping anything (Keep Inventory): no drops event came.
+				DYING.entrySet().removeIf(dying -> {
+					if (dying.getKey().level() != level) {
+						return false;
+					}
+					if (dying.getKey().isDeadOrDying()) {
+						RagdollStuff.onDeath(dying.getKey(), dying.getValue());
+					}
+					return true;
+				});
 				RagdollStuff.onLevelTick(level);
 			}
 		});
@@ -91,12 +127,15 @@ final class ForgeGlue {
 	}
 
 	static void client(FMLJavaModLoadingContext context) {
+		StuffClient.setUp();
 		context.registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
 				() -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new StuffConfigScreen(parent)));
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
-		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category);
+		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", StuffClient.keyCode("r"), category);
+		CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
 		RegisterKeyMappingsEvent.BUS.addListener(event -> {
 			event.register(StuffClient.ragdollKey);
+			event.register(CorpseClient.lootKey);
 		});
 		StuffClient.sender = bytes -> {
 			var connection = Minecraft.getInstance().getConnection();
@@ -106,6 +145,7 @@ final class ForgeGlue {
 		};
 		ClientPlayerNetworkEvent.LoggingIn.BUS.addListener(event -> StuffClient.onJoin());
 		ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> StuffClient.onLeave());
+		TickEvent.ClientTickEvent.Pre.BUS.addListener(event -> StuffClient.beforeTick(Minecraft.getInstance()));
 		TickEvent.ClientTickEvent.Post.BUS.addListener(event -> StuffClient.onTick(Minecraft.getInstance()));
 	}
 }

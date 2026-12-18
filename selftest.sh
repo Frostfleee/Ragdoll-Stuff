@@ -37,6 +37,19 @@ log=$(mktemp)
 guard_stop=$(mktemp -u)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$PWD/test-window-guard.ps1")" "$(cygpath -w "$guard_stop")" > /dev/null 2>&1 &
 trap 'touch "$guard_stop"' EXIT
+# A 1.21.x Quilt run loads the library from its mods folder: the real jar, with the Fabric API modules inside it, as a
+# player has it (Loom leaves out the jars nested in a library it maps for a development run, see legacy/build.gradle).
+rm -f legacy/run/mods/frostfleee-library-modules-selftest.jar
+if [ "$loader" = quilt ]; then
+	library_in_mods=""
+	for arg in "$@"; do
+		case $arg in -Plibrary_jar=*) library_in_mods=${arg#-Plibrary_jar=} ;; esac
+	done
+	[ -f "$library_in_mods" ] || { echo "SELFTEST RESULT FAIL: missing the library jar $library_in_mods"; exit 1; }
+	mkdir -p legacy/run/mods
+	cp "$library_in_mods" legacy/run/mods/frostfleee-library-modules-selftest.jar
+	trap 'touch "$guard_stop"; rm -f legacy/run/mods/frostfleee-library-modules-selftest.jar' EXIT
+fi
 # DEATHS_JAR=<a Ragdoll Deaths jar> runs the test game with Ragdoll Deaths installed too (its mods folder), as players
 # have it: without Ragdoll Deaths there are no death bodies. It is taken out again afterwards.
 case $loader in
@@ -62,7 +75,7 @@ remove_deaths_jars "$gamedir/mods"
 if [ -n "${DEATHS_JAR:-}" ]; then
 	[ -f "$DEATHS_JAR" ] || { echo "SELFTEST RESULT FAIL: missing the Ragdoll Deaths jar $DEATHS_JAR"; exit 1; }
 	cp "$DEATHS_JAR" "$gamedir/mods/"
-	trap 'touch "$guard_stop"; remove_deaths_jars "$gamedir/mods"' EXIT
+	trap 'touch "$guard_stop"; remove_deaths_jars "$gamedir/mods"; rm -f legacy/run/mods/frostfleee-library-modules-selftest.jar' EXIT
 fi
 if [ -n "${EMF:-}" ]; then
 	case $loader in
@@ -79,15 +92,20 @@ if [ -n "${EMF:-}" ]; then
 		esac
 	done
 	cache="$HOME/.ragdollstuff-selftest/emf-cache"
-	python selftest-emf.py "$emfloader" "$game" "$(cygpath -w "$cache")" > /dev/null || { echo "EMF mode: no EMF for $emfloader $game"; exit 1; }
+	# Exactly the files it chose: the cache keeps older versions too, and two copies of EMF in mods/ is two mods.
+	emf_files=$(python selftest-emf.py "$emfloader" "$game" "$(cygpath -w "$cache")" | tr -d '\r') || { echo "EMF mode: no EMF for $emfloader $game"; exit 1; }
 	mkdir -p "$run/mods" "$run/resourcepacks"
 	rm -f "$run"/mods/entity_model_features-*.jar "$run"/mods/entity_texture_features-*.jar
-	cp "$cache"/mods/*-"$game"-"$emfloader".jar "$run/mods/" 2>/dev/null || cp "$cache"/mods/*"$emfloader"*.jar "$run/mods/"
-	cp "$cache"/packs/*.zip "$run/resourcepacks/"
+	while read -r kind file; do
+		case $kind in
+			mod) cp "$cache/mods/$file" "$run/mods/" ;;
+			pack) cp "$cache/packs/$file" "$run/resourcepacks/" ;;
+		esac
+	done <<<"$emf_files"
 	touch "$run/options.txt"
 	cp "$run/options.txt" "$run/options.txt.before-emf"
 	# every pack, listed both as chosen and as allowed although made for another game version
-	packs=$(cd "$cache/packs" && ls *.zip | python -c "import json,sys; print(json.dumps(['file/'+l.strip() for l in sys.stdin if l.strip()]))")
+	packs=$(sed -n 's/^pack //p' <<<"$emf_files" | python -c "import json,sys; print(json.dumps(['file/'+l.strip() for l in sys.stdin if l.strip()]))")
 	grep -v '^resourcePacks:\|^incompatibleResourcePacks:' "$run/options.txt.before-emf" > "$run/options.txt"
 	echo "resourcePacks:[\"vanilla\",${packs#[}" >> "$run/options.txt"
 	echo "incompatibleResourcePacks:$packs" >> "$run/options.txt"
@@ -97,7 +115,7 @@ if [ -n "${EMF:-}" ]; then
 	rc=$?
 	echo "EMF mode: $(grep -a 'Reloading ResourceManager' "$log" | head -1 | tr ',' ' ' | grep -o 'file/' | wc -l) resource packs applied"
 	rm -f "$run"/mods/entity_model_features-*.jar "$run"/mods/entity_texture_features-*.jar
-	(cd "$cache/packs" && ls *.zip) | while read -r pack; do rm -f "$run/resourcepacks/$pack"; done
+	sed -n 's/^pack //p' <<<"$emf_files" | while read -r pack; do rm -f "$run/resourcepacks/$pack"; done
 	mv "$run/options.txt.before-emf" "$run/options.txt"
 else
 	# OneDrive sometimes locks files under build/; try again when that is what stopped the build.

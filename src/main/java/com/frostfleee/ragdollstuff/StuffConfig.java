@@ -38,10 +38,30 @@ public final class StuffConfig {
 	public boolean ragdollKey = true;
 	/** Players can go ragdoll (from a hit, a fall or the ragdoll key). */
 	public boolean players = true;
+	/**
+	 * Lootable Player Corpses: with keepInventory off, a dead player's items stay in their corpse, in the same slots, for
+	 * 5 minutes (only with Ragdoll Deaths; see PlayerCorpses).
+	 */
+	public boolean lootablePlayerCorpses = true;
+	/** Loot Others' Corpses: a player may loot a corpse that is not their own. */
+	public boolean lootOthersCorpses = false;
+	/** Carry Others' Corpses: a player may hold another player's corpse. Off: only its owner may. */
+	public boolean carryOthersCorpses = true;
+	/** Fishable Corpses: a fishing rod's hook catches on any corpse and reels it in. */
+	public boolean fishableCorpses = true;
 	/** Mobs can go ragdoll. Off leaves only player physics. */
 	public boolean allMobs = true;
-	/** Mobs that never go ragdoll, by id ({@code minecraft:zombie}). */
-	public List<String> disabledMobs = new ArrayList<>();
+	/**
+	 * Mobs that never go ragdoll, by id ({@code minecraft:zombie}, a mod's {@code mod_id:mob}). The sulfur cube is in it
+	 * by default: minigames use it to hit hard, and a ragdoll would take it out of play.
+	 */
+	public List<String> disabledMobs = new ArrayList<>(DEFAULT_DISABLED);
+	/** Which defaults this file has had (see {@link #upgrade}); a file from before this has none. */
+	public int configVersion = VERSION;
+
+	static final List<String> DEFAULT_DISABLED = List.of("minecraft:sulfur_cube");
+	/** 2: the sulfur cube is off by default. */
+	static final int VERSION = 2;
 
 	private static volatile StuffConfig current = new StuffConfig();
 	private static Path directory;
@@ -70,8 +90,11 @@ public final class StuffConfig {
 		StuffConfig loaded = new StuffConfig();
 		if (Files.exists(path)) {
 			try {
-				StuffConfig read = GSON.fromJson(Files.readString(path), StuffConfig.class);
+				String text = Files.readString(path);
+				StuffConfig read = GSON.fromJson(text, StuffConfig.class);
 				if (read != null) {
+					var json = com.google.gson.JsonParser.parseString(text);
+					read.upgrade(json.isJsonObject() && json.getAsJsonObject().has("configVersion") ? read.configVersion : 1);
 					loaded = read;
 				}
 			} catch (IOException | JsonParseException e) {
@@ -96,6 +119,18 @@ public final class StuffConfig {
 		} catch (IOException e) {
 			RagdollStuff.LOGGER.warn("Could not write {}: {}", path, e.getMessage());
 		}
+	}
+
+	/** A file written by an older version gets the defaults added since (once: it then has this version). */
+	void upgrade(int from) {
+		if (from < 2 && disabledMobs != null) {
+			for (String id : DEFAULT_DISABLED) {
+				if (!disabledMobs.contains(id)) {
+					disabledMobs.add(id);
+				}
+			}
+		}
+		configVersion = VERSION;
 	}
 
 	public StuffConfig copy() {

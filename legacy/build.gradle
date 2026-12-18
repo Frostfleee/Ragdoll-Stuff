@@ -9,6 +9,8 @@ plugins {
 // Run it with ./gradlew -p legacy build -Pminecraft_version=... -Pcompat=... -Plibrary_jar=... from the project root.
 def src = rootDir.toPath().resolve('../src').normalize().toFile()
 def compat = project.compat
+// The player corpse: the game's mannequin from 1.21.9, an entity of this mod's own before (src/corpse_old).
+def corpse = ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
 def loader = project.findProperty('loader') ?: 'fabric'
 def libraryJar = file(project.library_jar)
 // The game here is mapped while building, which only works for a jar in Fabric's format: a Quilt build compiles against
@@ -21,7 +23,7 @@ layout.buildDirectory = file("${System.getenv('LOCALAPPDATA')}/ragdollstuff-buil
 sourceSets {
 	main {
 		java {
-			srcDirs = ["$src/main/java", "$src/fabric/java", "$src/fabric_$compat/java"]
+			srcDirs = ["$src/main/java", "$src/$compat/java", "$src/corpse_$corpse/java", "$src/fabric/java", "$src/fabric_$compat/java"]
 		}
 		resources {
 			srcDirs = ["$src/main/resources", "$src/$loader/resources"]
@@ -46,6 +48,15 @@ if (project.hasProperty('visualTests')) {
 
 // ./gradlew -p legacy runClient starts the game with the mod, for checking it loads; Mixin lists what it changes.
 loom {
+	// A Quilt build compiles against all of Fabric API, but its runs have only the modules the library carries for that
+	// game version (see the library's nested-fabric-api.gradle). Loom would build the interfaces Fabric API adds to the
+	// game's classes, and on 26.x its transitive class tweakers, into the game itself, naming classes older modules
+	// lack; a real game only has what its modules add.
+	if (loader == 'quilt') {
+		interfaceInjection {
+			enableDependencyInterfaceInjection = false
+		}
+	}
 	runs {
 		client {
 			vmArg '-Dmixin.debug.verbose=true'
@@ -101,15 +112,20 @@ dependencies {
 	} else {
 		modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	}
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-	modImplementation files(libraryCompileJar)
-	// The Fabric jar carries the Fabric API modules it uses, so players need no Fabric API of their own; the loader keeps
-	// the newest copy of each when several mods (or Fabric API itself) bring one. Quilt players have the Quilted Fabric
-	// API instead, so the Quilt jar carries none.
-	if (loader == 'fabric') {
-		['fabric-api-base', 'fabric-lifecycle-events-v1', 'fabric-networking-api-v1', 'fabric-entity-events-v1'].each { include fabricApi.module(it, project.fabric_api_version) }
-		// Keys: the module was renamed for 26.x.
-		include fabricApi.module(project.minecraft_version.startsWith('1.') ? 'fabric-key-binding-api-v1' : 'fabric-key-mapping-api-v1', project.fabric_api_version)
+	// Players need no Fabric API: the library carries the modules both mods use (see its nested-fabric-api.gradle). A
+	// Quilt run (-PquiltRun) has only those, from inside the library's jar, not Fabric API or Mod Menu, like a player
+	// with neither; a Fabric run has all of Fabric API.
+	if (loader == 'quilt') {
+		modCompileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	} else {
+		modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	}
+	if (loader == 'quilt') {
+		// A Quilt run loads the library's own Quilt jar from its mods folder (selftest.sh), with the Fabric API modules
+		// nested in it: mapped for a development run, as a dependency here, it would lose them.
+		modCompileOnly files(libraryCompileJar)
+	} else {
+		modImplementation files(libraryCompileJar)
 	}
 	modCompileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") {
 		transitive = false
@@ -132,7 +148,7 @@ processResources {
 			libraryVersion: project.library_version]
 	inputs.properties props
 	// Gradle does not see edits to the filters below: bump this when changing them, so the resources are rebuilt.
-	inputs.property 'filterRevision', 5
+	inputs.property 'filterRevision', 6
 	filesMatching(["fabric.mod.json", "quilt.mod.json"]) {
 		expand props
 		// 1.21.x runs on Java 21.
@@ -143,6 +159,14 @@ processResources {
 	// 1.21.x runs on Java 21: the mixins are built for it.
 	filesMatching('ragdollstuff.mixins.json') {
 		filter { it.replace('JAVA_25', 'JAVA_21') }
+		// Before 1.21.9 there is no mannequin: the corpse is this mod's own entity (src/corpse_old).
+		if (corpse == 'old') {
+			filter { it.contains('"MannequinAccess"') ? '' : it }
+		}
+		// 1.21 and 1.21.1 take hits with a mixin of their own (src/fabric_mc1_21_0, LivingHurtMixin).
+		if (compat == 'mc1_21_0') {
+			filter { it.replace('"MobAiMixin"', '"MobAiMixin", "LivingHurtMixin"') }
+		}
 	}
 }
 

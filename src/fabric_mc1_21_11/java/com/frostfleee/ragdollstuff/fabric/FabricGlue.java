@@ -40,6 +40,8 @@ final class FabricGlue {
 	}
 
 	static void common() {
+		net.minecraft.core.Registry.register(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE, com.frostfleee.ragdollstuff.StuffEntities.PLAYER_CORPSE_KEY,
+				com.frostfleee.ragdollstuff.StuffEntities.make());
 		PayloadTypeRegistry.playS2C().register(Payload.TYPE, Payload.CODEC);
 		PayloadTypeRegistry.playC2S().register(Payload.TYPE, Payload.CODEC);
 		RagdollStuff.sender = (player, bytes) -> {
@@ -61,8 +63,10 @@ final class FabricGlue {
 	}
 
 	static void client() {
+		StuffClient.setUp();
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
 		StuffClient.ragdollKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category));
+		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category));
 		StuffClient.sender = bytes -> {
 			if (ClientPlayNetworking.canSend(Payload.TYPE)) {
 				ClientPlayNetworking.send(new Payload(bytes));
@@ -71,6 +75,7 @@ final class FabricGlue {
 		ClientPlayNetworking.registerGlobalReceiver(Payload.TYPE, (payload, context) -> StuffClient.onMessage(payload.data()));
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, minecraft) -> StuffClient.onJoin());
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, minecraft) -> StuffClient.onLeave());
+		ClientTickEvents.START_CLIENT_TICK.register(StuffClient::beforeTick);
 		ClientTickEvents.END_CLIENT_TICK.register(StuffClient::onTick);
 	}
 }

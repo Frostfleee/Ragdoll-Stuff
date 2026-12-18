@@ -16,6 +16,9 @@ layout.buildDirectory = file("${System.getenv('LOCALAPPDATA')}/ragdollstuff-buil
 sourceSets {
 	main {
 		java {
+			srcDir "src/${compat}/java"
+			// The player corpse: the game's mannequin from 1.21.9, an entity of this mod's own before.
+			srcDir "src/corpse_mannequin/java"
 			srcDir 'src/fabric/java'
 			srcDir "src/fabric_${compat}/java"
 		}
@@ -83,22 +86,24 @@ dependencies {
 	} else {
 		implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	}
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-	implementation files(libraryJar)
-	// The Fabric jar carries the Fabric API modules it uses, so players need no Fabric API of their own; the loader keeps
-	// the newest copy of each when several mods (or Fabric API itself) bring one. Quilt players have the Quilted Fabric
-	// API instead, so the Quilt jar carries none.
-	if (loader == 'fabric') {
-		['fabric-api-base', 'fabric-lifecycle-events-v1', 'fabric-networking-api-v1', 'fabric-entity-events-v1'].each { include fabricApi.module(it, project.fabric_api_version) }
-		// Keys: the module was renamed for 26.x.
-		include fabricApi.module(project.minecraft_version.startsWith('1.') ? 'fabric-key-binding-api-v1' : 'fabric-key-mapping-api-v1', project.fabric_api_version)
+	// Players need no Fabric API: the library carries the modules both mods use (see its nested-fabric-api.gradle). A
+	// Quilt run (-PquiltRun) has only those, from inside the library's jar, not Fabric API or Mod Menu, like a player
+	// with neither; a Fabric run has all of Fabric API.
+	if (loader == 'quilt') {
+		compileOnly "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+		testImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	} else {
+		implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	}
+	implementation files(libraryJar)
 
 	compileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") {
 		transitive = false
 	}
-	localRuntime("com.terraformersmc:modmenu:${project.modmenu_version}") {
-		transitive = false
+	if (loader != 'quilt') {
+		localRuntime("com.terraformersmc:modmenu:${project.modmenu_version}") {
+			transitive = false
+		}
 	}
 
 	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
@@ -165,6 +170,16 @@ jar {
 // -Pselftest makes ./gradlew runClient create a world, kill some mobs and the player, log SELFTEST lines and quit
 // (see SelfTest).
 loom {
+	// A Quilt build compiles against all of Fabric API, but its runs have only the modules the library carries for that
+	// game version (see the library's nested-fabric-api.gradle). Loom would build the interfaces Fabric API adds to the
+	// game's classes, and on 26.x its transitive class tweakers, into the game itself, naming classes older modules
+	// lack; a real game only has what its modules add.
+	if (loader == 'quilt') {
+		interfaceInjection {
+			enableDependencyInterfaceInjection = false
+		}
+		enableTransitiveAccessWideners = false
+	}
 	runs {
 		// -Pservertest makes ./gradlew runServer start a dedicated server, run one body on it, log SERVERTEST and stop.
 		server {

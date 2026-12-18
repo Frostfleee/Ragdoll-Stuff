@@ -32,10 +32,6 @@
 				"versions": ">=25"
 			},
 			{
-				"id": "fabric-api",
-				"versions": "*"
-			},
-			{
 				"id": "frostfleeelib",
 				"versions": ">=${libraryVersion}"
 			}

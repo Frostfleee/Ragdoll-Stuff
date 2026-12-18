@@ -1,7 +1,7 @@
 package com.frostfleee.ragdollstuff.client;
 
 import com.frostfleee.lib.client.Compat;
-import com.frostfleee.lib.rig.RigBook;
+import com.frostfleee.lib.core.RagdollConfig;
 import com.frostfleee.ragdollstuff.StuffConfig;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +12,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
@@ -19,13 +21,14 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
 /**
- * Ragdoll Stuff's settings: who goes ragdoll while alive, and a switch for each mob. Death bodies follow Ragdoll
+ * Ragdoll Stuff's settings: who goes ragdoll while alive, and the mobs that never do (a list of ids). Death bodies follow Ragdoll
  * Deaths' settings, not these. They are the settings of the worlds you
  * play yourself; a server keeps its own in its config folder.
  */
 public final class StuffConfigScreen extends OptionsSubScreen {
 	private static final String KEY = "ragdollstuff.config.";
 	private static final int BUTTON_WIDTH = 150;
+	private static final int LIST_WIDTH = 310;
 
 	private final StuffConfig draft;
 
@@ -58,23 +61,27 @@ public final class StuffConfigScreen extends OptionsSubScreen {
 				toggle("players", c.players, v -> c.players = v),
 				toggle("allMobs", c.allMobs, v -> c.allMobs = v));
 
-		// A switch for every mob the library has measured, by the name the game gives it.
-		List<OptionInstance<?>> mobs = new ArrayList<>();
-		for (String id : RigBook.all().keySet()) {
-			if (id.contains("#") || id.equals("minecraft:mannequin")) {
-				continue;
-			}
-			String name = "entity." + id.replace(':', '.');
-			mobs.add(OptionInstance.createBoolean(name, OptionInstance.cachedConstantTooltip(Component.translatable(KEY + "mob.tooltip")),
-					!c.disabledMobs.contains(id), on -> {
-						c.disabledMobs.remove(id);
-						if (!on) {
-							c.disabledMobs.add(id);
-						}
-					}));
-		}
-		Compat.addHeader(list, Component.translatable(KEY + "section.mobs"), font);
-		list.addSmall(mobs.toArray(OptionInstance[]::new));
+		// Player Corpses (with Ragdoll Deaths): the server's switches, kept by whoever hosts the world.
+		Compat.addHeader(list, Component.translatable(KEY + "section.corpses"), font);
+		list.addSmall(
+				toggle("lootablePlayerCorpses", c.lootablePlayerCorpses, v -> c.lootablePlayerCorpses = v),
+				toggle("lootOthersCorpses", c.lootOthersCorpses, v -> c.lootOthersCorpses = v),
+				toggle("carryOthersCorpses", c.carryOthersCorpses, v -> c.carryOthersCorpses = v),
+				toggle("fishableCorpses", c.fishableCorpses, v -> c.fishableCorpses = v));
+
+		// The mobs that never go ragdoll, by id: one field (any mod's mobs too) instead of a switch for each.
+		Compat.addHeader(list, Component.translatable(KEY + "disabledMobs"), font);
+		Compat.addWide(list, idList("disabledMobs", c.disabledMobs, ids -> c.disabledMobs = ids));
+	}
+
+	private EditBox idList(String name, List<String> ids, Consumer<List<String>> setter) {
+		EditBox box = new EditBox(font, 0, 0, LIST_WIDTH, 20, Component.translatable(KEY + name));
+		box.setMaxLength(4096);
+		box.setValue(String.join(", ", ids));
+		box.setHint(Component.translatable(KEY + name + ".hint"));
+		box.setTooltip(Tooltip.create(Component.translatable(KEY + name + ".tooltip")));
+		box.setResponder(text -> setter.accept(new ArrayList<>(RagdollConfig.splitIds(text))));
+		return box;
 	}
 
 	@Override

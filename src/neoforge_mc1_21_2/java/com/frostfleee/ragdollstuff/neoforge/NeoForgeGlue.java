@@ -42,10 +42,16 @@ final class NeoForgeGlue {
 	/** GLFW's code for the R key (a letter's code is its capital's ASCII code). */
 	private static final int KEY_R = 82;
 
+	/** Players dead this tick whose drops are still to come (see the death listener). */
+	private static final java.util.Map<net.minecraft.world.entity.LivingEntity, net.minecraft.world.damagesource.DamageSource> DYING = new java.util.IdentityHashMap<>();
+
 	private NeoForgeGlue() {
 	}
 
 	static void common(IEventBus modBus) {
+		// The player corpse is an entity type of its own.
+		modBus.addListener(net.neoforged.neoforge.registries.RegisterEvent.class, event -> event.register(net.minecraft.core.registries.Registries.ENTITY_TYPE,
+				helper -> helper.register(com.frostfleee.ragdollstuff.GameApi.PLAYER_CORPSE, com.frostfleee.ragdollstuff.StuffEntities.make())));
 		modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional().playBidirectional(Payload.TYPE, Payload.CODEC,
 				(payload, context) -> {
 					if (context.player() instanceof ServerPlayer player) {
@@ -56,9 +62,22 @@ final class NeoForgeGlue {
 				}));
 		// Only players who said hello (they have the mod) are ever sent anything; the game's own packet carries it.
 		RagdollStuff.sender = (player, bytes) -> player.connection.send(new ClientboundCustomPayloadPacket(new Payload(bytes)));
-		NeoForge.EVENT_BUS.addListener(LivingDeathEvent.class, event -> {
+		// NeoForge tells of a death before the dead drop their items; a player's corpse takes those items as the game
+		// drops them (InventoryDropAllMixin), so a player's death is handled once their drops are out, as on Fabric. The
+		// last listener, so a death another mod cancels is never seen.
+		NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, false, LivingDeathEvent.class, event -> {
 			if (!event.getEntity().level().isClientSide()) {
-				RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				if (event.getEntity() instanceof net.minecraft.world.entity.player.Player) {
+					DYING.put(event.getEntity(), event.getSource());
+				} else {
+					RagdollStuff.onDeath(event.getEntity(), event.getSource());
+				}
+			}
+		});
+		NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, true, net.neoforged.neoforge.event.entity.living.LivingDropsEvent.class, event -> {
+			net.minecraft.world.damagesource.DamageSource source = DYING.remove(event.getEntity());
+			if (source != null) {
+				RagdollStuff.onDeath(event.getEntity(), source);
 			}
 		});
 		NeoForge.EVENT_BUS.addListener(LivingDamageEvent.Post.class, event -> {
@@ -68,6 +87,16 @@ final class NeoForgeGlue {
 		});
 		NeoForge.EVENT_BUS.addListener(LevelTickEvent.Post.class, event -> {
 			if (event.getLevel() instanceof ServerLevel level) {
+				// A player who died without dropping anything (Keep Inventory): no drops event came.
+				DYING.entrySet().removeIf(dying -> {
+					if (dying.getKey().level() != level) {
+						return false;
+					}
+					if (dying.getKey().isDeadOrDying()) {
+						RagdollStuff.onDeath(dying.getKey(), dying.getValue());
+					}
+					return true;
+				});
 				RagdollStuff.onLevelTick(level);
 			}
 		});
@@ -85,10 +114,13 @@ final class NeoForgeGlue {
 	}
 
 	static void client(IEventBus modBus) {
+		StuffClient.setUp();
 		String category = "key.categories.ragdollstuff";
 		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category);
+		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
 		modBus.addListener(RegisterKeyMappingsEvent.class, event -> {
 			event.register(StuffClient.ragdollKey);
+			event.register(com.frostfleee.ragdollstuff.client.CorpseClient.lootKey);
 		});
 		// A server without the mod refuses the payload before it is sent; StuffClient ignores that.
 		StuffClient.sender = bytes -> {
@@ -99,6 +131,7 @@ final class NeoForgeGlue {
 		};
 		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> StuffClient.onJoin());
 		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class, event -> StuffClient.onLeave());
+		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Pre.class, event -> StuffClient.beforeTick(Minecraft.getInstance()));
 		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> StuffClient.onTick(Minecraft.getInstance()));
 	}
 }

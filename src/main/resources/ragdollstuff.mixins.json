@@ -4,7 +4,15 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"LivingTravelMixin",
-		"MobAiMixin"
+		"MobAiMixin",
+		"InventoryDropAllMixin",
+		"MannequinAccess",
+		"DefaultAttributesMixin",
+		"FishingHookMixin"
+	],
+	"client": [
+		"client.MenuScreensMixin",
+		"client.ClientLevelRemoveMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

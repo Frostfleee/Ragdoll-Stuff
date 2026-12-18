@@ -9,6 +9,7 @@ import com.frostfleee.lib.server.ServerRagdoll;
 import com.frostfleee.lib.server.ServerRagdolls;
 import com.frostfleee.ragdollstuff.RagdollStuff;
 import com.frostfleee.ragdollstuff.StuffConfig;
+import com.frostfleee.ragdollstuff.PlayerCorpses;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -43,6 +44,12 @@ public final class StuffSelfTest {
 	public static final boolean ENABLED = Boolean.getBoolean("ragdollstuff.selftest");
 
 	private static int ticks, createScreenTicks, start = -1;
+	/** Ticks a step waited for an answer from the server (the steps after it move on by as many). */
+	private static int waited;
+	/** The most a step waits for the server's answer: the server thread can be some ticks behind this client. */
+	private static final int MOST_WAITED = 40;
+	/** The fewest pixels of the loot screen's model box a drawn model covers (it covers some thousands). */
+	private static final int MODEL_PIXELS = 300;
 	/** The server tick the world started on, the last step taken, and the step the test area was ready on (or -1). */
 	private static int startServerTick = -1, done, ready = -1;
 	private static boolean opened, created;
@@ -68,6 +75,117 @@ public final class StuffSelfTest {
 	/** A server whose Ragdoll Deaths has Knees and Elbows off, a player whose has it on: drawn as the server's, whole limbs, no gap. */
 	private static boolean mismatchWhole, mismatchTogether;
 	private static com.frostfleee.lib.core.RagdollConfig deathsBeforeKnees;
+	/** Ragdoll Deaths' settings before Body Interactions made the body to reach last long enough (see step 800). */
+	private static com.frostfleee.lib.core.RagdollConfig deathsBeforeReach;
+	/** 9. With Ragdoll Deaths' Dismemberment on: the server's corpse loses its head, arms and legs, and this client hears which. */
+	private static int cutId = -1;
+	private static boolean cutOnServer, cutHeard;
+	private static String cutReport = "not checked";
+	/** Lootable Player Corpses: the corpse's body id, its slots on the server, items left on the ground, and each check. */
+	private static int lootId = -1, lootDropped = -1;
+	private static String lootSlots = "not checked", lootReport = "not checked";
+	/** The player's corpse kept burning past their fire time and water put it out; what was seen; where the water went. */
+	private static boolean corpseBurned;
+	private static String corpseFireReport = "not checked";
+	private static net.minecraft.core.BlockPos corpseFireAt;
+	private static boolean deadSeesCorpse;
+	/** While-dead samples (of 5) in which the player was dead on this client, and in how many the corpse was not seen. */
+	private static int deadSamples, deadMisses;
+	/** Pixels of the loot screen's model box that are not black (the model drawn in it); -1 until read. */
+	private static volatile int lootModelPixels = -1;
+	/** Of the loot screen's empty chest slot, the share of its pixels (percent) unlike its plainest color: its outline; -1 until read. */
+	private static volatile int lootOutline = -1;
+	/** The least share (percent) of an empty armor slot that its outline covers (the chestplate's icon covers 38 of 256 pixels, 15%). */
+	private static final int OUTLINE_PERCENT = 8;
+	private static volatile String lootKind = "not checked";
+	private static boolean lootStandIn, lootScreen, lootTook, lootKeys, lootOk, lootLayers, lootPutBack, lootKilled;
+	// 1.0.1: a corpse goes and comes back with its owner, is saved with the world, Carry Others' Corpses, Fishable Corpses.
+	private static boolean awayOk, savedOk, carryOk, fishCaught, fishOk;
+	private static String awayReport = "not checked", savedReport = "not checked", carryReport = "not checked", fishReport = "not checked";
+	private static int awayTicks, fishId = -1;
+	/** Ticks the step now waiting has waited, for its own limit (waited counts every step's). */
+	private static int stepWaits;
+	/** Ticks in a row the server has had the player beside their corpse, and how many before they loot it. */
+	private static int besideTicks;
+	private static final int BESIDE_TICKS = 5;
+	/** The server tick a click the next check waits on was sent at (-1: none). */
+	private static int sentAt = -1;
+	/**
+	 * Server ticks a click needs before its answer is checked: a server short of time runs a player's packet up to 4 ticks
+	 * after it came (MinecraftServer.shouldRun), and one more for its tick to end.
+	 */
+	private static final int SERVER_ANSWER_TICKS = 5;
+
+	/**
+	 * Whether this step must wait for the server to have handled the last click sent (it then comes again next tick). The
+	 * steps follow the server's ticks, but a client catching up runs several steps between two server ticks.
+	 */
+	private static boolean waitForServer(MinecraftServer server) {
+		if (sentAt >= 0 && server.getTickCount() < sentAt + SERVER_ANSWER_TICKS && stepWaits < MOST_WAITED) {
+			waited++;
+			stepWaits++;
+			return true;
+		}
+		stepWaits = 0;
+		sentAt = -1;
+		return false;
+	}
+
+	/** The server's last shift-click before the test sent one (null: none sent), to wait for the server to handle it. */
+	private static String clickSent;
+	private static double fishBefore;
+	private static StuffConfig carryBefore;
+	private static net.minecraft.world.entity.projectile.FishingHook fishHook;
+	/** How much nearer a reeled-in corpse must come (a mob a hook pulls comes most of the way). */
+	private static final double FISH_PULLED = 1.0;
+	/** What the corpse holds after the apples went back in: its helmet, the stick, the 7 apples and the shield. */
+	private static final String CORPSE_HOLDS = "holds 4 stacks, 7 apples";
+
+	/** This player's corpse with items (on the server thread), or null. */
+	private static PlayerCorpses.Corpse mine(java.util.UUID me) {
+		for (PlayerCorpses.Corpse corpse : PlayerCorpses.all()) {
+			if (corpse.owner.equals(me) && !corpse.ended()) {
+				return corpse;
+			}
+		}
+		return null;
+	}
+
+	/** What a corpse holds, for the checks: "holds N stacks, A apples", or "none". */
+	/** Whether the corpse's last part is still on its own, some blocks from the torso, as it was put. */
+	private static String inTwoPieces(MinecraftServer server, PlayerCorpses.Corpse corpse) {
+		ServerRagdoll body = corpse == null ? null : body(server, corpse.bodyId());
+		if (body == null) {
+			return "no body";
+		}
+		int[] pieces = body.pieces();
+		var b = body.bodies[pieces.length - 1];
+		double far = body.torso().distanceTo(new Vec3(b.x, b.y, b.z));
+		boolean two = java.util.Arrays.stream(pieces).distinct().count() == 2 && pieces[pieces.length - 1] == pieces.length - 1 && far > 2.0;
+		return (two ? "in two pieces" : "NOT in two pieces " + java.util.Arrays.toString(pieces)) + String.format(java.util.Locale.ROOT, ", %.1f blocks apart", far);
+	}
+
+	private static String describeCorpse(PlayerCorpses.Corpse corpse) {
+		if (corpse == null) {
+			return "none";
+		}
+		int stacks = 0, apples = 0;
+		for (int i = 0; i < PlayerCorpses.SLOTS; i++) {
+			var stack = corpse.items.getItem(i);
+			if (!stack.isEmpty()) {
+				stacks++;
+			}
+			if (stack.is(net.minecraft.world.item.Items.APPLE)) {
+				apples += stack.getCount();
+			}
+		}
+		return "holds " + stacks + " stacks, " + apples + " apples";
+	}
+	private static String lootPutBackReport = "not checked", lootWorn = "not checked", lootUuid = "", lootTakenReport = "not checked";
+	/** The ragdoll key: blood blows before and after going limp unhurt, previews drawn standing, and each check. */
+	private static int limpBlowsStart, blowsAfterKey, previewsBefore;
+	private static boolean limpBlood, limpPreview;
+	private static com.frostfleee.lib.core.RagdollConfig limpBloodBefore;
 	/**
 	 * Parts drawn further apart than this at a joint, once the corpse lies still, show as a gap (the waist gap seen with
 	 * Ragdoll Deaths, 2026-12-01: 0.77 blocks, for good). While it falls and lands a joint stretches for a moment (up to
@@ -149,7 +267,7 @@ public final class StuffSelfTest {
 			}
 			return;
 		}
-		int t = done - ready + 38;
+		int t = done - ready + 38 - waited;
 		if (t > 105 && t < 260 && t % 10 == 0 && cowId >= 0) {
 			// Where the cow and its body are, while it is limp and after it stands.
 			log(onServer(server, () -> {
@@ -188,23 +306,33 @@ public final class StuffSelfTest {
 		}
 	}
 
-	/** Whether the server's copy of this player is swinging its arm (a method on 26.3, a field before). */
-	private static boolean swingingOnServer(MinecraftServer server, java.util.UUID id) {
-		return onServer(server, () -> {
-			var player = server.getPlayerList().getPlayer(id);
-			if (player == null) {
-				return false;
-			}
-			try {
-				return (boolean) LivingEntity.class.getMethod("isSwinging").invoke(player);
-			} catch (ReflectiveOperationException | RuntimeException e) {
-				try {
-					return LivingEntity.class.getField("swinging").getBoolean(player);
-				} catch (ReflectiveOperationException | RuntimeException f) {
-					return false;
-				}
+	/**
+	 * Looks for the swing of the push on each of the server's own ticks, up to step 846. A swing lasts six of them: a client
+	 * that stood still for half a second found it over when it looked itself (Ragdoll Deaths gate of 2026-12-17).
+	 */
+	private static void watchSwing(MinecraftServer server, java.util.UUID id) {
+		swingWatched = true;
+		server.addTickable(() -> {
+			if (swingWatched && !reachSwung) {
+				reachSwung = swinging(server.getPlayerList().getPlayer(id));
 			}
 		});
+	}
+
+	/** Whether the server's copy of a player is swinging its arm (a method on 26.3, a field before). */
+	private static boolean swinging(LivingEntity player) {
+		if (player == null) {
+			return false;
+		}
+		try {
+			return (boolean) LivingEntity.class.getMethod("isSwinging").invoke(player);
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			try {
+				return LivingEntity.class.getField("swinging").getBoolean(player);
+			} catch (ReflectiveOperationException | RuntimeException f) {
+				return false;
+			}
+		}
 	}
 
 	/** For the scene's bodies, the furthest each got from where it lay while the blast, the wind and the piston acted. */
@@ -237,7 +365,8 @@ public final class StuffSelfTest {
 	private static final StringBuffer CARRY_TRACE = new StringBuffer();
 	private static int reachId = -1;
 	private static Vec3 reachAt;
-	private static boolean reachAimed, reachHeld, reachScrolled, reachGuide, reachLetGo, reachSwung, reachPushed;
+	private static boolean reachAimed, reachHeld, reachScrolled, reachGuide, reachLetGo, reachPushed;
+	private static volatile boolean reachSwung, swingWatched;
 	private static double reachServerDistance = Double.NaN, reachRestX, reachRestZ;
 	private static String reachReport = "not run";
 
@@ -255,12 +384,14 @@ public final class StuffSelfTest {
 				if (body == null || player == null) {
 					return " | t" + t + " body " + body + " player " + player;
 				}
-				var part = body.bodies[Math.max(0, Math.min(body.heldBody, body.bodies.length - 1))];
+				var grip = body.anyGrip();
+				int gripped = grip == null ? -1 : grip.body;
+				var part = body.bodies[Math.max(0, gripped)];
 				Vec3 torso = body.torso();
 				return String.format(java.util.Locale.ROOT, " | t%d server tick %d holder %s part %d at (%.2f %.2f %.2f) torso (%.2f %.2f %.2f) %.2f from the player at (%.2f %.2f %.2f) yaw %.0f pitch %.0f, client at (%.2f %.2f %.2f), hold %.2f, speed %.1f",
-						t, server.getTickCount(), body.holder == null ? "none" : "player", body.heldBody, part.x, part.y, part.z, torso.x, torso.y, torso.z,
+						t, server.getTickCount(), grip == null ? "none" : "player", gripped, part.x, part.y, part.z, torso.x, torso.y, torso.z,
 						Math.sqrt(player.distanceToSqr(torso)), player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
-						clientAt.x, clientAt.y, clientAt.z, body.holdDistance, body.speed());
+						clientAt.x, clientAt.y, clientAt.z, grip == null ? -1.0 : grip.distance, body.speed());
 			}).get()));
 		}
 		if (t >= 815 && t <= 850 && minecraft.player != null) {
@@ -281,8 +412,8 @@ public final class StuffSelfTest {
 			if (t >= 825 && t < 842) {
 				minecraft.options.keyAttack.setDown(true);
 			}
-			if (t >= 838 && t <= 846 && !reachSwung) {
-				reachSwung = swingingOnServer(server, minecraft.player.getUUID());
+			if (t > 846) {
+				swingWatched = false;
 			}
 		}
 		switch (t) {
@@ -348,23 +479,57 @@ public final class StuffSelfTest {
 			}
 			// 3. The ragdoll key: limp, then up again. On open ground: where the player stood, the zombie's and the cow's
 			// bodies lay, and a limp body that falls onto another slides about on it for seconds before it is still.
-			case 270 -> run(server, "tp @p 0 201 -6 0 0");
+			case 270 -> {
+				// Survival, to be hurt while limp below; Blood on (Ragdoll Deaths), to see that the key alone draws none.
+				run(server, "tp @p 0 201 -6 0 0", "gamemode survival @p", "effect give @p minecraft:resistance 30 0 true");
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					limpBloodBefore = com.frostfleee.lib.client.ConfigStore.get().copy();
+					com.frostfleee.lib.core.RagdollConfig blood = limpBloodBefore.copy();
+					blood.blood = true;
+					com.frostfleee.lib.client.ConfigStore.save(blood);
+				}
+			}
 			// Looking a little up, as a player watching their own fall does: the view behind them then sits low, near the
 			// ground, where a body that keeps moving the player under it would make it hit the ground and snap in and out.
 			case 280 -> {
+				limpBlowsStart = com.frostfleee.lib.client.RagdollTracker.bloodBlows();
 				minecraft.player.setXRot(-15.0F);
 				StuffClient.press(RagdollMessages.toggle());
+				// Survival for the inventory at step 300: in creative the game swaps it for the creative inventory, whose
+				// preview shows only on one of its tabs (whether it was drawn then hung on the tab last open).
+				run(server, "gamemode survival @p");
 			}
 			case 300 -> {
 				playerLimp = seen("limp " + minecraft.player.getId()) && playerClientLimp;
 				log("player limp: " + playerLimp + ", view behind: " + playerView);
+				// The ragdoll key alone (no hurt): no blood. Then the inventory, while limp: its preview is drawn standing.
+				blowsAfterKey = com.frostfleee.lib.client.RagdollTracker.bloodBlows();
+				previewsBefore = com.frostfleee.lib.client.RagdollTracker.previewsStanding;
+				com.frostfleee.lib.client.Compat.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(minecraft.player));
+			}
+			case 306 -> {
+				limpPreview = com.frostfleee.lib.client.RagdollTracker.previewsStanding > previewsBefore;
+				log("inventory preview: screen " + (com.frostfleee.lib.client.Compat.screen() == null ? "none" : com.frostfleee.lib.client.Compat.screen().getClass().getSimpleName()) + ", creative " + minecraft.player.isCreative()
+						+ ", previews drawn standing " + (com.frostfleee.lib.client.RagdollTracker.previewsStanding - previewsBefore) + ", fps " + minecraft.getFps());
+				com.frostfleee.lib.client.Compat.setScreen(null);
+				// Hurt while limp: now it bleeds.
+				run(server, "damage @p 2 minecraft:generic");
+			}
+			case 320 -> {
+				int blows = com.frostfleee.lib.client.RagdollTracker.bloodBlows();
+				limpBlood = !com.frostfleee.lib.client.ConfigStore.enabled() || blowsAfterKey == limpBlowsStart && blows > blowsAfterKey;
+				log("ragdoll key: blood from the key alone " + (blowsAfterKey - limpBlowsStart) + ", from a hit while limp " + (blows - blowsAfterKey)
+						+ "; inventory preview drawn standing " + limpPreview + "; sent back by the server while limp " + StuffClient.snapBacks + " times");
 			}
 			case 350 -> StuffClient.press(RagdollMessages.toggle());
 			case 400 -> {
 				int me = minecraft.player.getId();
 				playerStood = seen("up " + me) && onServer(server, () -> body(server, me) == null) && playerClientUp;
 				log("player stood up: " + playerStood);
-				run(server, "tp @p 0 201 0 0 0");
+				run(server, "tp @p 0 201 0 0 0", "gamemode creative @p", "effect clear @p");
+				if (limpBloodBefore != null) {
+					com.frostfleee.lib.client.ConfigStore.save(limpBloodBefore);
+				}
 			}
 			// 4. A dead mob's drops ride its body and land where it lies.
 			case 410 -> run(server, "gamerule doMobLoot true", "summon minecraft:zombie 3 203 4 {NoAI:1b," + uuidOf("rs_drops") + ",HandItems:[{id:\"minecraft:iron_sword\",count:1}],HandDropChances:[2.0f],equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}},drop_chances:{mainhand:2.0f}}");
@@ -413,7 +578,7 @@ public final class StuffSelfTest {
 				Vec3 eye = minecraft.player.getEyePosition();
 				int[] picked = RemoteRagdolls.pick(eye, torso.add(torso.subtract(eye).normalize().scale(0.5)), new double[1]);
 				if (picked == null) {
-					log("could not pick the body up: the ray from the eye missed it");
+					log("could not pick the body up: the ray from the eye " + eye + " through the server's torso " + torso + " missed it; this client: " + RemoteRagdolls.describe(carryZombieId));
 					return;
 				}
 				CARRY_TRACE.append(" | grabbing body " + picked[0] + " part " + picked[1] + " (the body to carry is " + carryZombieId + ") from " + eye + " through " + torso);
@@ -425,7 +590,7 @@ public final class StuffSelfTest {
 				carryTarget = eye.add(minecraft.player.getLookAngle().scale(2.0));
 				ServerRagdoll body = onServer(server, () -> body(server, carryZombieId));
 				double moved = body == null ? 0.0 : Math.hypot(body.torso().x - carryStartX, body.torso().z - carryStartZ);
-				carried = body != null && body.holder != null && moved > 2.0;
+				carried = body != null && body.anyGrip() != null && moved > 2.0;
 				log(String.format(java.util.Locale.ROOT, "body carried: %b (moved %.2f blocks with the player)", carried, moved));
 				if (!carried) {
 					log("the carry, every 2 ticks: started at " + carryStartX + " " + carryStartZ + CARRY_TRACE);
@@ -597,7 +762,19 @@ public final class StuffSelfTest {
 				log("bodies on the server after the blast, the wind charge, the piston and the bubble column: " + report + " furthest " + FURTHEST);
 			}
 			// 7. Body Interactions.
-			case 800 -> run(server, "summon minecraft:zombie -6 201 8 {NoAI:1b," + uuidOf("rs_reach") + "}");
+			case 800 -> {
+				// The body to reach is used until step 850, and a corpse lasts Ragdoll Deaths' Body Lifetime (5 seconds by
+				// default) in the server's ticks. The steps go one a client tick at most, so when the game stalls the server
+				// runs on without them: once (2026-12-11, Fabric 1.21.5) a 5 second stall used the corpse's whole lifetime
+				// and it went away in the middle of being held. It lasts as long as it can until step 850.
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					deathsBeforeReach = com.frostfleee.lib.client.ConfigStore.get().copy();
+					com.frostfleee.lib.core.RagdollConfig longer = deathsBeforeReach.copy();
+					longer.bodyLifetimeTicks = com.frostfleee.lib.core.RagdollConfig.MAX_BODY_LIFETIME_TICKS;
+					com.frostfleee.lib.client.ConfigStore.save(longer);
+				}
+				run(server, "summon minecraft:zombie -6 201 8 {NoAI:1b," + uuidOf("rs_reach") + "}");
+			}
 			case 805 -> {
 				reachId = id(server, "rs_reach");
 				run(server, "kill " + uuidText("rs_reach"));
@@ -608,12 +785,17 @@ public final class StuffSelfTest {
 						+ minecraft.player.getEyePosition() + ", look " + minecraft.player.getLookAngle() + ", reach " + minecraft.player.entityInteractionRange());
 				reachAimed = reachId >= 0 && com.frostfleee.lib.client.BodyHandling.target() == reachId;
 				((com.frostfleee.lib.mixin.MinecraftInputInvoker) minecraft).frostfleeelib$startAttack();
+				sentAt = server.getTickCount();
 			}
 			case 832 -> {
+				if (waitForServer(server)) {
+					return;
+				}
 				int rows = com.frostfleee.lib.client.BodyHandling.guideRows();
 				double[] held = onServer(server, () -> {
 					ServerRagdoll body = body(server, reachId);
-					return body == null || body.holder == null ? null : new double[] {body.holdDistance, body.torso().distanceTo(body.holder.getEyePosition())};
+					var grip = body == null ? null : body.anyGrip();
+					return grip == null ? null : new double[] {grip.distance, body.torso().distanceTo(grip.player.getEyePosition())};
 				});
 				reachHeld = held != null && held[0] > 8.0;
 				// On a corpse the guide follows Ragdoll Deaths' switch, not Ragdoll Stuff's: it stays with Ragdoll Stuff's off,
@@ -637,15 +819,19 @@ public final class StuffSelfTest {
 				for (int i = 0; i < 2; i++) {
 					((com.frostfleee.lib.mixin.MouseScrollInvoker) minecraft.mouseHandler).frostfleeelib$onScroll(0L, 0.0, 1.0);
 				}
+				sentAt = server.getTickCount();
 				reachReport = String.format(java.util.Locale.ROOT, "aimed %b, held on the server at %s (torso %s from the eyes), guide %d, %d with Ragdoll Stuff's off, %d with Ragdoll Deaths' off, wheel to %.2f",
 						reachAimed, held == null ? "none" : String.format(java.util.Locale.ROOT, "%.2f", held[0]), held == null ? "-" : String.format(java.util.Locale.ROOT, "%.2f", held[1]),
 						rows, stuffOff, hidden, com.frostfleee.lib.client.BodyHandling.holdDistance());
 			}
 			case 838 -> {
+				if (waitForServer(server)) {
+					return;
+				}
 				double client = com.frostfleee.lib.client.BodyHandling.holdDistance();
 				double[] now = onServer(server, () -> {
 					ServerRagdoll body = body(server, reachId);
-					return body == null ? null : new double[] {body.holder == null ? Double.NaN : body.holdDistance, body.torso().x, body.torso().z};
+					return body == null ? null : new double[] {body.anyGrip() == null ? Double.NaN : body.anyGrip().distance, body.torso().x, body.torso().z};
 				});
 				reachServerDistance = now == null ? Double.NaN : now[0];
 				reachScrolled = now != null && client > 0.0 && Math.abs(now[0] - client) < 1e-3;
@@ -653,18 +839,29 @@ public final class StuffSelfTest {
 					reachRestX = now[1];
 					reachRestZ = now[2];
 				}
+				watchSwing(server, minecraft.player.getUUID());
 				// The right mouse button while holding: let go and pushed.
 				((com.frostfleee.lib.mixin.MinecraftInputInvoker) minecraft).frostfleeelib$startUseItem();
 			}
-			case 842 -> minecraft.options.keyAttack.setDown(false);
+			case 842 -> {
+				minecraft.options.keyAttack.setDown(false);
+				sentAt = server.getTickCount();
+			}
 			case 850 -> {
+				if (waitForServer(server)) {
+					return;
+				}
 				double[] after = onServer(server, () -> {
 					ServerRagdoll body = body(server, reachId);
-					return body == null ? null : new double[] {body.holder == null ? 1 : 0, Math.hypot(body.torso().x - reachRestX, body.torso().z - reachRestZ)};
+					return body == null ? null : new double[] {body.anyGrip() == null ? 1 : 0, Math.hypot(body.torso().x - reachRestX, body.torso().z - reachRestZ)};
 				});
 				reachLetGo = reachHeld && after != null && after[0] == 1 && !com.frostfleee.lib.client.BodyHandling.holds(reachId);
 				reachPushed = after != null && after[1] > 0.3;
 				run(server, "attribute @p minecraft:entity_interaction_range base set 3", "attribute @p minecraft:player.entity_interaction_range base set 3", "tp @p 0 201 0 0 0");
+				if (deathsBeforeReach != null) {
+					com.frostfleee.lib.client.ConfigStore.save(deathsBeforeReach);
+					deathsBeforeReach = null;
+				}
 				log(String.format(java.util.Locale.ROOT, "body interactions: %s; server distance after the wheel %.2f (%b); pushed while held: let go %b, moved %.2f, arm swing seen by the server %b",
 						reachReport, reachServerDistance, reachScrolled, reachLetGo, after == null ? Double.NaN : after[1], reachSwung));
 			}
@@ -699,6 +896,316 @@ public final class StuffSelfTest {
 				skeletonId = id(server, "rs_skeleton");
 				run(server, "kill " + uuidText("rs_knees"), "kill " + uuidText("rs_skeleton"));
 			}
+			// 9. Ragdoll Deaths' Dismemberment on: a zombie's corpse loses five parts on the server (head, arms, legs), and
+			// this player is told which, to bleed from them.
+			case 870 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					com.frostfleee.lib.core.RagdollConfig cut = com.frostfleee.lib.client.ConfigStore.get().copy();
+					cut.dismemberment = true;
+					com.frostfleee.lib.client.ConfigStore.save(cut);
+					run(server, "summon minecraft:zombie 6 201 10 {NoAI:1b," + uuidOf("rs_cut") + "}");
+				}
+			}
+			case 872 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					cutId = id(server, "rs_cut");
+					run(server, "kill " + uuidText("rs_cut"));
+				}
+			}
+			case 880 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					String onServer = onServer(server, () -> {
+						ServerRagdoll body = body(server, cutId);
+						return body == null ? "no corpse" : body.cuts.length + " parts off, all let go " + java.util.Arrays.stream(body.cuts).allMatch(j -> j.broken);
+					});
+					cutOnServer = onServer.equals("5 parts off, all let go true");
+					RemoteRagdolls.Remote remote = RemoteRagdolls.of(cutId);
+					int heard = remote == null ? -1 : remote.partsOff().length;
+					cutHeard = heard == 5;
+					cutReport = "on the server " + onServer + ", this player heard of " + heard;
+					log("dismemberment: " + cutReport);
+					com.frostfleee.lib.core.RagdollConfig back = com.frostfleee.lib.client.ConfigStore.get().copy();
+					back.dismemberment = false;
+					com.frostfleee.lib.client.ConfigStore.save(back);
+				}
+			}
+			// 10. Lootable Player Corpses: the player dies with items in a few slots; their corpse holds them in the same
+			// slots and nothing drops; this client draws the corpse as a stand-in player; after respawning, Loot opens the
+			// corpse's own screen, and a shift-click takes an item from it.
+			case 882 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					run(server, "kill @e[type=minecraft:item]", "clear @p", "gamemode survival @p", "gamerule keepInventory false", "gamerule keep_inventory false",
+							"item replace entity @p armor.head with minecraft:iron_helmet", "item replace entity @p hotbar.3 with minecraft:stick",
+							"item replace entity @p inventory.4 with minecraft:apple 7", "item replace entity @p weapon.offhand with minecraft:shield",
+							"tp @p 0 201 0 0 0");
+					// Held: the hotbar slot with the stick, which the corpse's mannequin then holds.
+					java.util.UUID me = minecraft.player.getUUID();
+					onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						if (player != null) {
+							com.frostfleee.ragdollstuff.GameApi.selectSlot(player.getInventory(), 3);
+						}
+						return null;
+					});
+				}
+			}
+			case 884 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					// The player dies burning, with 60 ticks of fire left: their corpse must keep the flames long after.
+					java.util.UUID me = minecraft.player.getUUID();
+					onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						if (player != null) {
+							player.setRemainingFireTicks(60);
+						}
+						return null;
+					});
+					run(server, "kill @p");
+				}
+			}
+			// 1.0.1: 111 ticks after the death (51 past the player's own fire time) the corpse still burns, on the server and
+			// as this client draws it; then water in the block its mannequin stands in, for 6 ticks, puts it out.
+			case 995 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					Object[] seen = onServer(server, () -> {
+						for (var corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me) && corpse.mannequin() != null) {
+								// The block the body's torso lies in, on the floor (the mannequin's own place is lower, in the floor).
+								var at = net.minecraft.core.BlockPos.containing(corpse.torso());
+								return new Object[] {corpse.burning && corpse.mannequin().isOnFire(), corpse.mannequin().getId(), at};
+							}
+						}
+						return null;
+					});
+					if (seen != null) {
+						var at = (net.minecraft.core.BlockPos) seen[2];
+						var drawn = minecraft.level.getEntity((Integer) seen[1]);
+						corpseFireAt = at;
+						corpseBurned = (Boolean) seen[0] && drawn != null && drawn.isOnFire();
+						corpseFireReport = "burning past the player's fire time " + seen[0] + ", drawn burning " + (drawn != null && drawn.isOnFire()) + ", water at " + at.toShortString();
+						run(server, "setblock " + at.getX() + " " + at.getY() + " " + at.getZ() + " minecraft:water");
+					} else {
+						corpseFireReport = "no corpse";
+					}
+				}
+			}
+			case 998 -> {
+				if (corpseFireAt != null) {
+					java.util.UUID me = minecraft.player.getUUID();
+					log("player corpse in the water: " + onServer(server, () -> {
+						for (var corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me) && corpse.mannequin() != null) {
+								var m = corpse.mannequin();
+								return "box " + m.getBoundingBox() + ", in water " + m.isInWater() + ", water or rain " + m.isInWaterOrRain() + ", fire ticks " + m.getRemainingFireTicks()
+										+ ", burning " + corpse.burning + ", block " + m.level().getBlockState(corpseFireAt) + ", torso " + corpse.torso();
+							}
+						}
+						return "no corpse";
+					}));
+				}
+			}
+			case 1001 -> {
+				if (corpseFireAt != null) {
+					run(server, "setblock " + corpseFireAt.getX() + " " + corpseFireAt.getY() + " " + corpseFireAt.getZ() + " minecraft:air");
+				}
+			}
+			case 1007 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					Object[] seen = onServer(server, () -> {
+						for (var corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me) && corpse.mannequin() != null) {
+								return new Object[] {corpse.burning || corpse.mannequin().isOnFire(), corpse.mannequin().getId(),
+										"server: corpse burning " + corpse.burning + ", mannequin on fire " + corpse.mannequin().isOnFire() + " (" + corpse.mannequin().getRemainingFireTicks() + " ticks)"};
+							}
+						}
+						return null;
+					});
+					var drawn = seen == null ? null : minecraft.level.getEntity((Integer) seen[1]);
+					boolean out = seen != null && !(Boolean) seen[0] && drawn != null && !drawn.isOnFire();
+					corpseFireReport += ", put out by water " + out + (seen == null ? "" : " (" + seen[2] + "; this client: " + (drawn == null ? "no mannequin" : "on fire " + drawn.isOnFire()) + ")");
+					corpseBurned &= out;
+					log("player corpse fire: " + corpseFireReport);
+				}
+			}
+			// While dead: the player sees their corpse (the death camera follows its body, which is drawn).
+			case 886, 901, 930, 960, 990 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					int body = RemoteRagdolls.drawnAs(minecraft.player.getId());
+					var corpse = body < 0 ? null : minecraft.level.getEntity(body);
+					var head = com.frostfleee.lib.client.RagdollTracker.INSTANCE.bodyHead(minecraft.player, 1.0F);
+					boolean drawn = corpse instanceof LivingEntity living && com.frostfleee.lib.client.RagdollTracker.INSTANCE.drawsBody(living);
+					// Each sample once this client knows the player died (the death reaches it a tick or two after the server's),
+					// and not while the corpse came only this tick: it arrives as the tick starts and is sampled as it ends, with
+					// no frame between to draw it (one that is late or missing still counts).
+					boolean arrivedThisTick = corpse != null && corpse.tickCount < 2;
+					if (minecraft.player.isDeadOrDying() && !arrivedThisTick) {
+						deadSamples++;
+						if (!drawn || head == null) {
+							deadMisses++;
+						}
+					}
+					deadSeesCorpse = deadSamples >= 4 && deadMisses == 0;
+					log("dead, step " + t + ": player dead " + minecraft.player.isDeadOrDying() + ", drawn as " + body + " = " + (corpse == null ? "nothing" : corpse.getClass().getSimpleName() + " " + corpse.getType().toShortString())
+							+ (corpse == null ? "" : " (on this client " + corpse.tickCount + " ticks)") + ", its body drawn " + drawn + ", death camera head " + head
+							+ ", " + CorpseClient.describe() + ", on the server: " + onServer(server, () -> {
+								java.util.UUID me = minecraft.player.getUUID();
+								var player = server.getPlayerList().getPlayer(me);
+								StringBuilder out = new StringBuilder();
+								for (com.frostfleee.ragdollstuff.PlayerCorpses.Corpse c : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+									var m = c.mannequin();
+									out.append("mannequin ").append(m == null ? "none" : m.getId() + " removed " + m.getRemovalReason() + " at " + m.position()
+											+ " seen by player " + (player != null && m.broadcastToPlayer(player)) + ", player at " + (player == null ? "?" : player.position()));
+								}
+								return out.toString();
+							}));
+					if (t == 990) {
+						CorpseScreen.saveScreenshot(minecraft);
+					}
+				}
+			}
+			case 1010 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					Object[] seen = onServer(server, () -> {
+						for (com.frostfleee.ragdollstuff.PlayerCorpses.Corpse corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me)) {
+								var items = corpse.items;
+								String slots = items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.HEAD).getItem() + " " + items.getItem(3).getItem() + " "
+										+ items.getItem(13).getItem() + "x" + items.getItem(13).getCount() + " " + items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.OFFHAND).getItem();
+								int dropped = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-12, 195, -12, 12, 215, 12)).size();
+								var m = corpse.mannequin();
+								var dead = server.getPlayerList().getPlayer(me);
+								String worn = m == null ? "no mannequin" : m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getItem() + " "
+										+ m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND).getItem() + " " + m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND).getItem();
+								boolean layers = m != null && dead != null;
+								for (var part : net.minecraft.world.entity.player.PlayerModelPart.values()) {
+									layers &= m != null && dead != null && m.isModelPartShown(part) == dead.isModelPartShown(part);
+								}
+								// A real entity of its own type: the selector finds it by type, and it is named Player Corpse.
+								String kind = "none";
+								if (m != null) {
+									m.removeTag("rs_found");
+									// On the server thread already (onServer): run at once.
+									server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "tag @e[type=ragdollstuff:player_corpse] add rs_found");
+									kind = (kind.equals("none") ? "" : kind) + net.minecraft.world.entity.EntityType.getKey(m.getType()) + " named " + m.getDisplayName().getString()
+											+ ", found by @e[type=] " + com.frostfleee.ragdollstuff.GameApi.tags(m).contains("rs_found");
+								}
+								lootKind = kind;
+								return new Object[] {corpse.bodyId(), slots, dropped, worn, layers, m == null ? "" : m.getStringUUID()};
+							}
+						}
+						return new Object[] {-1, "no corpse", -1, "no corpse", false, ""};
+					});
+					lootWorn = (String) seen[3];
+					lootLayers = (Boolean) seen[4];
+					lootUuid = (String) seen[5];
+					lootId = (Integer) seen[0];
+					lootSlots = (String) seen[1];
+					lootDropped = (Integer) seen[2];
+					var drawnAs = minecraft.level.getEntity(lootId);
+					lootStandIn = lootId >= 0 && com.frostfleee.ragdollstuff.StuffEntities.isCorpse(drawnAs) && RemoteRagdolls.isBodyEntity(lootId)
+							&& RemoteRagdolls.drawnAs(minecraft.player.getId()) == lootId;
+					log("corpse on this client: " + CorpseClient.describe() + ", drawn as " + RemoteRagdolls.drawnAs(minecraft.player.getId()) + " (player " + minecraft.player.getId() + ")");
+					minecraft.player.respawn();
+				}
+			}
+			case 1015 -> {
+				java.util.UUID me = minecraft.player.getUUID();
+				boolean back = !minecraft.player.isDeadOrDying() && Boolean.TRUE.equals(onServer(server, () -> {
+					var player = server.getPlayerList().getPlayer(me);
+					return player != null && !player.isDeadOrDying();
+				}));
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && !back && waited < MOST_WAITED) {
+					// The respawn asked for above: the server may handle it a tick or more later (NeoForge does), and a
+					// teleport before it is undone by it (the player was back at the world's spawn, far from their corpse).
+					waited++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					// Beside the corpse on the server before looting: a teleport given just after a respawn can be undone by
+					// it (once on Quilt 1.21.10 the player was back at the world's spawn when the Loot came). Teleported, and
+					// again while the server has them elsewhere; this step comes again next tick until they are there.
+					String where = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						return player == null ? "no player" : player.position().distanceTo(new net.minecraft.world.phys.Vec3(0, 201, -2)) < 2.0 ? "beside"
+								: String.format(java.util.Locale.ROOT, "at %.1f %.1f %.1f", player.getX(), player.getY(), player.getZ());
+					});
+					besideTicks = where.equals("beside") ? besideTicks + 1 : 0;
+					if (besideTicks < BESIDE_TICKS && stepWaits < 2 * MOST_WAITED) {
+						if (besideTicks == 0 && stepWaits % 10 == 0) {
+							log("respawned before looting: " + back + ", the server has the player " + where + ": teleported beside the corpse");
+							run(server, "gamemode creative @p", "tp @p 0 201 -2 0 30");
+						}
+						waited++;
+						stepWaits++;
+					} else {
+						stepWaits = 0;
+						log("looting, the server has the player " + where + " (there " + besideTicks + " ticks in a row)");
+						CorpseClient.lootForTest(lootId);
+					}
+				}
+			}
+			case 1018 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && !(com.frostfleee.lib.client.Compat.screen() instanceof CorpseScreen) && waited < MOST_WAITED) {
+					// The loot screen is the server's answer to Loot: wait for it (this step comes again next tick).
+					waited++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					log("screen after Loot (waited " + waited + " ticks): " + com.frostfleee.lib.client.Compat.screen() + ", the server's last Loot: " + com.frostfleee.ragdollstuff.PlayerCorpses.lastLoot
+							+ ", its game time now " + server.overworld().getGameTime());
+					if (com.frostfleee.lib.client.Compat.screen() instanceof CorpseScreen screen) {
+						com.frostfleee.ragdollstuff.CorpseMenu menu = screen.getMenu();
+						lootScreen = menu.corpseItem(com.frostfleee.ragdollstuff.PlayerCorpses.HEAD).is(net.minecraft.world.item.Items.IRON_HELMET)
+								&& menu.corpseItem(13).is(net.minecraft.world.item.Items.APPLE);
+						log("loot screen preview: " + screen.describeModel() + " (" + CorpseClient.lastOpen + ")");
+						// The apple (inventory slot 13: the fifth slot of the corpse's main inventory, after 4 armor and the offhand).
+						clickSent = com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove;
+						CorpseScreen.quickMove(minecraft, menu.containerId, 5 + 13 - 9);
+						log("shift-clicked the apples: screen menu " + menu.containerId + ", the player's open menu " + minecraft.player.containerMenu.containerId + " (state " + minecraft.player.containerMenu.getStateId() + "), slot 9 now " + menu.slots.get(9).getItem()
+								+ ", game time " + server.overworld().getGameTime());
+					}
+				}
+			}
+			case 1019 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && com.frostfleee.lib.client.Compat.screen() instanceof CorpseScreen waiting && !waiting.modelReady()
+						&& waited < 2 * MOST_WAITED) {
+					// The corpse may come to this client a moment after its loot screen opened: wait for its model.
+					waited++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled() && com.frostfleee.lib.client.Compat.screen() instanceof CorpseScreen screen) {
+					log("loot screen model ready after waiting " + waited + " ticks in all");
+					// For a look by hand: the loot screen with an empty chest, legs and feet slot (their outlines show).
+					CorpseScreen.saveScreenshot(minecraft);
+					// The model box is black: the dead player drawn in it makes some of its pixels not black.
+					int[] box = screen.modelBox();
+					double guiWidth = minecraft.getWindow().getGuiScaledWidth();
+					CorpseScreen.readScreen(minecraft, image -> {
+						double scale = image.getWidth() / guiWidth;
+						int drawn = 0;
+						for (int py = (int) (box[1] * scale) + 2; py < (int) (box[3] * scale) - 2; py++) {
+							for (int px = (int) (box[0] * scale) + 2; px < (int) (box[2] * scale) - 2; px++) {
+								if (px >= 0 && py >= 0 && px < image.getWidth() && py < image.getHeight() && (CorpseScreen.pixel(image, px, py) & 0xFFFFFF) > 0x101010) {
+									drawn++;
+								}
+							}
+						}
+						lootModelPixels = drawn;
+						// The empty chest slot (x 8, the second armor row): 18 GUI pixels left of the model box, 18 below its top.
+						java.util.Map<Integer, Integer> colors = new java.util.HashMap<>();
+						int x0 = (int) Math.ceil((box[0] - 18) * scale), y0 = (int) Math.ceil((box[1] + 18) * scale);
+						int x1 = (int) ((box[0] - 2) * scale), y1 = (int) ((box[1] + 34) * scale), all = 0;
+						for (int py = y0; py < y1; py++) {
+							for (int px = x0; px < x1; px++) {
+								if (px >= 0 && py >= 0 && px < image.getWidth() && py < image.getHeight()) {
+									colors.merge(CorpseScreen.pixel(image, px, py) & 0xFFFFFF, 1, Integer::sum);
+									all++;
+								}
+							}
+						}
+						int plain = colors.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+						lootOutline = all == 0 ? 0 : 100 * (all - plain) / all;
+						image.close();
+					});
+				}
+			}
 			case 900 -> {
 				String[] seen = onServer(server, () -> {
 					ServerRagdoll knees = body(server, kneesId), skeleton = body(server, skeletonId);
@@ -725,7 +1232,298 @@ public final class StuffSelfTest {
 					com.frostfleee.lib.client.ConfigStore.save(deathsBeforeKnees);
 				}
 			}
-			case 905 -> {
+			case 1021 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && clickSent != null && clickSent.equals(com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove)
+						&& stepWaits < MOST_WAITED) {
+					// The server has not handled the shift-click yet: a server short of time runs a player's packet up to 4
+					// ticks after it came (MinecraftServer.shouldRun). Wait for it (this step comes again next tick).
+					waited++;
+					stepWaits++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					log("the server handled the shift-click after " + stepWaits + " more ticks: " + com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove);
+					stepWaits = 0;
+					clickSent = null;
+					java.util.UUID me = minecraft.player.getUUID();
+					lootTakenReport = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						for (com.frostfleee.ragdollstuff.PlayerCorpses.Corpse corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me)) {
+								return corpse.items.getItem(13).isEmpty() + " " + (player == null ? -1 : player.getInventory().countItem(net.minecraft.world.item.Items.APPLE));
+							}
+						}
+						return "no corpse";
+					});
+					lootTook = lootTakenReport.equals("true 7");
+					if (!lootTook) {
+						String serverMenu = onServer(server, () -> {
+							var player = server.getPlayerList().getPlayer(me);
+							var open = player == null ? null : player.containerMenu;
+							return open == null ? "no player" : open.getClass().getSimpleName() + " " + open.containerId + " still valid " + open.stillValid(player) + ", game time " + server.overworld().getGameTime();
+						});
+						var clientMenu = minecraft.player.containerMenu;
+						log("shift-click took nothing: the server's last shift-click " + com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove + "; the server's open menu " + serverMenu
+								+ "; this client's screen " + com.frostfleee.lib.client.Compat.screen() + ", its menu " + clientMenu.getClass().getSimpleName() + " " + clientMenu.containerId
+								+ " (slot 9 " + (clientMenu.slots.size() > 9 ? clientMenu.slots.get(9).getItem() : "-") + ", apples " + minecraft.player.getInventory().countItem(net.minecraft.world.item.Items.APPLE) + ")");
+					}
+					// And back in: the corpse is a storage. Shift-click the apples from the looter's inventory into it.
+					if (com.frostfleee.lib.client.Compat.screen() instanceof CorpseScreen screen) {
+						var menu = screen.getMenu();
+						for (int i = com.frostfleee.ragdollstuff.PlayerCorpses.SLOTS; i < menu.slots.size(); i++) {
+							if (menu.slots.get(i).getItem().is(net.minecraft.world.item.Items.APPLE)) {
+								clickSent = com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove;
+								CorpseScreen.quickMove(minecraft, menu.containerId, i);
+								break;
+							}
+						}
+					}
+				}
+			}
+			case 1026 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && clickSent != null && clickSent.equals(com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove)
+						&& stepWaits < MOST_WAITED) {
+					// The server has not handled the shift-click yet: a server short of time runs a player's packet up to 4
+					// ticks after it came (MinecraftServer.shouldRun). Wait for it (this step comes again next tick).
+					waited++;
+					stepWaits++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					log("the server handled the shift-click back after " + stepWaits + " more ticks: " + com.frostfleee.ragdollstuff.CorpseMenu.lastQuickMove);
+					stepWaits = 0;
+					clickSent = null;
+					java.util.UUID me = minecraft.player.getUUID();
+					String after = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						for (com.frostfleee.ragdollstuff.PlayerCorpses.Corpse corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
+							if (corpse.owner.equals(me)) {
+								int apples = 0;
+								for (int i = 0; i < com.frostfleee.ragdollstuff.PlayerCorpses.SLOTS; i++) {
+									if (corpse.items.getItem(i).is(net.minecraft.world.item.Items.APPLE)) {
+										apples += corpse.items.getItem(i).getCount();
+									}
+								}
+								return apples + " " + (player == null ? -1 : player.getInventory().countItem(net.minecraft.world.item.Items.APPLE));
+							}
+						}
+						return "no corpse";
+					});
+					lootPutBack = after.equals("7 0");
+					lootPutBackReport = after;
+					minecraft.player.closeContainer();
+					// Its owner leaves the game: the corpse goes with them, its time paused, and comes back when they do (here at
+					// once, as they never left: it is brought back where it lay on the next check).
+					awayReport = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						PlayerCorpses.Corpse corpse = mine(me);
+						if (player == null || corpse == null) {
+							return "no corpse";
+						}
+						awayTicks = corpse.ticksLeftForTest();
+						// In two pieces, the second 3 blocks from the torso: it must come back so, from being away and from the file.
+						ServerRagdoll body = body(server, corpse.bodyId());
+						if (body != null) {
+							int[] pieces = new int[body.bodies.length];
+							pieces[pieces.length - 1] = 1;
+							com.frostfleee.lib.server.ServerRagdolls.comeApart(body, body.keys, pieces);
+							StuffPiecesTest.move(body, body.pieces(), pieces.length - 1, 3.0, 0.5, 0.0);
+						}
+						var entity = corpse.mannequin();
+						PlayerCorpses.ownerLeftForTest(player);
+						return "left: corpse gone " + (mine(me) == null) + ", its entity removed " + entity.isRemoved() + ", waiting " + PlayerCorpses.waiting();
+					});
+				}
+			}
+			case 1030 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					String back = onServer(server, () -> describeCorpse(mine(me)));
+					if (back.startsWith("none") && stepWaits < MOST_WAITED) {
+						// Not back yet: this step comes again next tick (the steps after it move on by as many).
+						waited++;
+						stepWaits++;
+					} else {
+						stepWaits = 0;
+						int ticksBack = onServer(server, () -> mine(me) == null ? -1 : mine(me).ticksLeftForTest());
+						// Paused while away: back with the time it had (a few ticks may have passed since it came back).
+						awayOk = awayReport.startsWith("left: corpse gone true, its entity removed true, waiting 1 away") && back.startsWith(CORPSE_HOLDS)
+								&& ticksBack <= awayTicks && ticksBack > awayTicks - 20;
+						String parts = onServer(server, () -> inTwoPieces(server, mine(me)));
+						awayOk &= parts.startsWith("in two pieces");
+						awayReport += "; " + parts + "; back: " + back + ", time left " + awayTicks + " then " + ticksBack;
+						log("player corpse away with its owner: " + awayReport);
+						// The world closes and opens again, as far as the corpses know: saved to the world's folder and read back.
+						savedReport = onServer(server, () -> PlayerCorpses.reopenForTest(server));
+					}
+				}
+			}
+			case 1034 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					String back = onServer(server, () -> describeCorpse(mine(me)));
+					if (back.startsWith("none") && stepWaits < MOST_WAITED) {
+						// Not back yet: this step comes again next tick (the steps after it move on by as many).
+						waited++;
+						stepWaits++;
+					} else {
+						stepWaits = 0;
+						String look = onServer(server, () -> {
+							PlayerCorpses.Corpse corpse = mine(me);
+							var player = server.getPlayerList().getPlayer(me);
+							if (corpse == null || player == null) {
+								return "none";
+							}
+							var m = corpse.mannequin();
+							boolean layers = true;
+							for (var part : net.minecraft.world.entity.player.PlayerModelPart.values()) {
+								layers &= m.isModelPartShown(part) == player.isModelPartShown(part);
+							}
+							lootUuid = m.getStringUUID();
+							return corpse.name + " with the player's layers " + layers + ", wearing " + m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getItem();
+						});
+						String myName = minecraft.player.getName().getString();
+						savedOk = savedReport.equals("file saved, read back 1") && back.startsWith(CORPSE_HOLDS)
+								&& look.equals(myName + " with the player's layers true, wearing minecraft:iron_helmet");
+						String parts = onServer(server, () -> inTwoPieces(server, mine(me)));
+						savedOk &= parts.startsWith("in two pieces");
+						savedReport += "; " + parts + "; back: " + back + ", " + look;
+						log("player corpse saved with the world and read back: " + savedReport);
+						// Carry Others' Corpses off: another player may not hold this corpse, its owner may; the client is told.
+						carryBefore = StuffConfig.get().copy();
+						StuffConfig noCarry = carryBefore.copy();
+						noCarry.carryOthersCorpses = false;
+						StuffConfig.save(noCarry);
+						carryReport = onServer(server, () -> {
+							PlayerCorpses.Corpse corpse = mine(me);
+							if (corpse == null) {
+								return "no corpse";
+							}
+							var body = corpse.mannequin() == null ? null : com.frostfleee.lib.server.ServerRagdolls.of(corpse.mannequin());
+							return body == null ? "no body" : "off: another may " + com.frostfleee.ragdollstuff.RagdollStuff.mayCarry(java.util.UUID.randomUUID(), body)
+									+ ", its owner may " + com.frostfleee.ragdollstuff.RagdollStuff.mayCarry(me, body);
+						});
+						lootId = onServer(server, () -> mine(me) == null ? -1 : mine(me).bodyId());
+					}
+				}
+			}
+			case 1060 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					// Told within a second of the change (the server checks its rules every second).
+					boolean told = !CorpseClient.rules.carryOthersCorpses();
+					boolean ownHoldable = CorpseClient.mayCarry(lootId);
+					StuffConfig.save(carryBefore);
+					carryOk = carryReport.equals("off: another may false, its owner may true") && told && ownHoldable;
+					carryReport += ", this client told " + told + ", may hold its own " + ownHoldable;
+					log("carry others' corpses: " + carryReport);
+					// A real entity: /kill by its UUID ends the corpse, and what it holds drops.
+					run(server, "kill " + lootUuid);
+				}
+			}
+			case 1064 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					String after = onServer(server, () -> {
+						boolean gone = com.frostfleee.ragdollstuff.PlayerCorpses.all().stream().noneMatch(c -> c.owner.equals(me));
+						var items = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-40, 150, -40, 40, 260, 40));
+						StringBuilder what = new StringBuilder();
+						for (var item : items) {
+							what.append(' ').append(item.getItem().getItem()).append('x').append(item.getItem().getCount())
+									.append(String.format(java.util.Locale.ROOT, "@%.1f,%.1f,%.1f", item.getX(), item.getY(), item.getZ()));
+						}
+						var player = server.getPlayerList().getPlayer(me);
+						return gone + " " + items.size() + " [" + what.toString().trim() + "] player has " + (player == null ? "?" : player.getInventory().countItem(net.minecraft.world.item.Items.APPLE) + " apples, " + player.getInventory().countItem(net.minecraft.world.item.Items.STICK) + " sticks, " + player.getInventory().countItem(net.minecraft.world.item.Items.IRON_HELMET) + " helmets, " + player.getInventory().countItem(net.minecraft.world.item.Items.SHIELD) + " shields");
+					});
+					lootKilled = after.startsWith("true 4 ");
+					// The keys' defaults are R and E on every game version (26.3 numbers keys anew; once they came out as Up and F12).
+					String keys = StuffClient.ragdollKey.getDefaultKey().getName() + " " + CorpseClient.lootKey.getDefaultKey().getName();
+					lootKeys = keys.equals("key.keyboard.r key.keyboard.e");
+					boolean worn = lootWorn.equals("minecraft:iron_helmet minecraft:stick minecraft:shield");
+					lootOk = awayOk && savedOk && carryOk && corpseBurned && deadSeesCorpse && lootModelPixels > MODEL_PIXELS && lootOutline >= OUTLINE_PERCENT && lootKind.equals("ragdollstuff:player_corpse named Player Corpse, found by @e[type=] true") && lootKeys && lootSlots.equals("minecraft:iron_helmet minecraft:stick minecraft:applex7 minecraft:shield") && lootDropped == 0 && lootStandIn
+							&& worn && lootLayers && lootScreen && lootTook && lootPutBack && lootKilled;
+					lootReport = "away with its owner " + awayOk + " (" + awayReport + "), saved with the world " + savedOk + " (" + savedReport + "), carry others' corpses " + carryOk + " (" + carryReport + "); fire: " + corpseFireReport + "; seen while dead " + deadSeesCorpse + " (dead in " + deadSamples + " of 5 samples, not seen in " + deadMisses + "), loot screen model drawn " + (lootModelPixels > MODEL_PIXELS) + " (" + lootModelPixels + " pixels), the empty chest slot's outline drawn " + (lootOutline >= OUTLINE_PERCENT) + " (" + lootOutline + "% of it), corpse " + lootId + " (" + lootKind + ")" + " holds " + lootSlots + ", items on the ground " + lootDropped + ", a mannequin drawn as the body " + lootStandIn
+							+ " (" + CorpseClient.describe() + "), wearing/holding " + lootWorn + ", skin layers as the player's " + lootLayers + ", loot screen " + lootScreen
+							+ ", shift-click took the apples " + lootTook + " (" + lootTakenReport + ") and put them back " + lootPutBack + " (" + lootPutBackReport + "), /kill by UUID ended it and dropped its 4 stacks "
+							+ lootKilled + " (" + after + "), default keys " + keys;
+					log("lootable player corpses: " + lootReport);
+					// Fishable Corpses: a zombie's corpse, out of the way, to be hooked and reeled in.
+					run(server, "summon minecraft:zombie 5 201 3 {NoAI:1b," + uuidOf("rs_fish") + "}", "item replace entity @p weapon.mainhand with minecraft:fishing_rod");
+				}
+			}
+			case 1068 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					fishId = id(server, "rs_fish");
+					run(server, "kill " + uuidText("rs_fish"));
+				}
+			}
+			// Once it lies still: a hook comes down on it, as if cast.
+			case 1110 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					fishReport = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						ServerRagdoll fish = body(server, fishId);
+						if (player == null || fish == null) {
+							return "no corpse to fish";
+						}
+						var torso = fish.torso();
+						// What the zombie dropped (rotten flesh, sometimes) lies on its corpse: the hook would catch that first, as
+						// the game's hook catches items.
+						for (var item : server.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+								new net.minecraft.world.phys.AABB(torso.x - 8, torso.y - 8, torso.z - 8, torso.x + 8, torso.y + 8, torso.z + 8))) {
+							item.discard();
+						}
+						// The player casts the rod they hold, as a click would (the game makes the hook its own way on each version:
+						// its constructors and the place of its entity type differ), and the hook is moved over the corpse.
+						player.getMainHandItem().use(server.overworld(), player, net.minecraft.world.InteractionHand.MAIN_HAND);
+						var hook = player.fishing;
+						if (hook == null) {
+							return "the rod cast no hook";
+						}
+						hook.setPos(torso.x, torso.y + 1.2, torso.z);
+						hook.setDeltaMovement(0.0, -0.4, 0.0);
+						fishHook = hook;
+						return "hook cast at the corpse";
+					});
+				}
+			}
+			case 1118 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					fishReport += onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						ServerRagdoll fish = body(server, fishId);
+						var hook = fishHook;
+						if (player == null || fish == null || hook == null) {
+							return ", nothing to reel in";
+						}
+						boolean caught = com.frostfleee.ragdollstuff.CorpseFishing.caught(hook);
+						fishBefore = fish.torso().distanceTo(player.position());
+						int pulls = com.frostfleee.ragdollstuff.CorpseFishing.pulls;
+						int damage = hook.retrieve(player.getMainHandItem());
+						fishCaught = caught && com.frostfleee.ragdollstuff.CorpseFishing.pulls == pulls + 1 && hook.isRemoved();
+						return String.format(java.util.Locale.ROOT, ", caught on its body %b (hook at %s), reeled in: pulled %b, rod damage %d, %.2f blocks away", caught,
+								hook.position(), fishCaught, damage, fishBefore);
+					});
+				}
+			}
+			case 1140 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					java.util.UUID me = minecraft.player.getUUID();
+					double after = onServer(server, () -> {
+						var player = server.getPlayerList().getPlayer(me);
+						ServerRagdoll fish = body(server, fishId);
+						return player == null || fish == null ? -1.0 : fish.torso().distanceTo(player.position());
+					});
+					fishOk = fishCaught && after >= 0.0 && after < fishBefore - FISH_PULLED;
+					fishReport += String.format(java.util.Locale.ROOT, ", then %.2f blocks away", after);
+					log("fishable corpses: " + fishReport);
+					run(server, "item replace entity @p weapon.mainhand with minecraft:air");
+				}
+			}
+			// Corpses that came apart, handled piece by piece: this step comes again until that is through.
+			case 1149 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && !StuffPiecesTest.tick(minecraft, server)) {
+					waited++;
+				}
+			}
+			case 1150 -> {
 				boolean environment = blastThrew && windThrew && pistonPushed && bubbleLifted && wingsOnServer;
 				boolean interactions = reachAimed && reachHeld && reachGuide && reachScrolled && reachLetGo && reachPushed && reachSwung;
 				// Ragdoll Deaths installed: the deaths become bodies, and everything done to them is checked. Without it (Ragdoll
@@ -736,16 +1534,18 @@ public final class StuffSelfTest {
 				boolean viewSteady = poseFlips == 0 && zoomJumps == 0;
 				// The corpse's parts meet at their joints as drawn (no gap at the waist).
 				boolean deadTogether = deadRest != null && gapOf(deadRest) < MAX_JOINT_GAP;
-				boolean knees = kneesOnServer && kneesTogether && skeletonApart && mismatchWhole && mismatchTogether;
-				boolean deathChecks = deaths ? deadBody && deadDrawn && deadFollows && deadFell && deadTogether && knees && dropsRode && dropsLanded && carried && environment && interactions : !deadBody;
-				boolean pass = problems.isEmpty() && deathChecks && cowLimp && cowDrawnLimp && cowStood && cowAiBack
+				boolean knees = kneesOnServer && kneesTogether && skeletonApart && mismatchWhole && mismatchTogether && cutOnServer && cutHeard && StuffPiecesTest.passed();
+				boolean deathChecks = deaths ? lootOk && fishOk && deadBody && deadDrawn && deadFollows && deadFell && deadTogether && knees && dropsRode && dropsLanded && carried && environment && interactions : !deadBody;
+				boolean limpChecks = limpBlood && limpPreview && StuffClient.snapBacks == 0;
+				boolean pass = problems.isEmpty() && deathChecks && limpChecks && cowLimp && cowDrawnLimp && cowStood && cowAiBack
 						&& playerLimp && playerView && playerStood && playerShape && viewSteady && switchedOff && allOff && pigCorpse && deathsExcluded;
 				if (!pass) {
 					log("what the server did: " + new java.util.TreeSet<>(RagdollStuff.TEST_EVENTS));
 				}
 				log("RESULT " + (pass ? "PASS" : "FAIL") + ": " + (deaths ? "with Ragdoll Deaths" : "without Ragdoll Deaths") + ", problems " + problems + ", dead body " + deadBody + " drawn " + deadDrawn + " follows the server "
-						+ deadFollows + " fell " + deadFell + " joints " + (deaths ? (deadTogether ? "together" : "APART") + " (lying " + deadRest + ", falling " + deadGap + ")" : "-") + " (limp cow widest " + cowGap + "), knees " + (deaths ? kneesOnServer + " on the server, drawn " + (kneesTogether ? "together" : "APART") + " (lying " + kneesRest + ", falling " + kneesGap + "), skeleton apart " + skeletonApart + ", server without knees: whole " + mismatchWhole + " drawn " + (mismatchTogether ? "together" : "APART") + " (lying " + mismatchRest + ", falling " + mismatchGap + ")" : "-") + ", cow limp " + cowLimp + " drawn limp " + cowDrawnLimp + " stood " + cowStood + " AI back " + cowAiBack
-						+ ", player limp " + playerLimp + " view behind " + playerView + " stood " + playerStood
+						+ deadFollows + " fell " + deadFell + " joints " + (deaths ? (deadTogether ? "together" : "APART") + " (lying " + deadRest + ", falling " + deadGap + ")" : "-") + " (limp cow widest " + cowGap + "), knees " + (deaths ? kneesOnServer + " on the server, drawn " + (kneesTogether ? "together" : "APART") + " (lying " + kneesRest + ", falling " + kneesGap + "), skeleton apart " + skeletonApart + ", server without knees: whole " + mismatchWhole + " drawn " + (mismatchTogether ? "together" : "APART") + " (lying " + mismatchRest + ", falling " + mismatchGap + ")" + ", dismemberment " + (cutOnServer && cutHeard ? "cuts off heads and limbs" : "WRONG (" + cutReport + ")") + ", loose parts " + (StuffPiecesTest.passed() ? "each a thing of their own (" + StuffPiecesTest.report + ")" : "NOT on their own " + StuffPiecesTest.wrong) + ", player corpse " + (lootOk ? "lootable, burns until water, kept with its owner and the world" : "WRONG (" + lootReport + ")") + ", fishing " + (fishOk ? "reels corpses in" : "WRONG (" + fishReport + ")") : "-") + ", cow limp " + cowLimp + " drawn limp " + cowDrawnLimp + " stood " + cowStood + " AI back " + cowAiBack
+						+ ", player limp " + playerLimp + " view behind " + playerView + " stood " + playerStood + (limpChecks ? ", key limp: no blood until hurt, preview, no snap-backs"
+								: ", key limp WRONG (blood until hurt " + limpBlood + ", preview " + limpPreview + ", snap-backs " + StuffClient.snapBacks + ")")
 						+ String.format(java.util.Locale.ROOT, " %s (parts up to %.2f blocks from the torso)", playerShape ? "in one piece" : "NOT in one piece", playerSpan)
 						+ (viewSteady ? ", view steady" : ", view NOT steady (pose changed " + poseFlips + " times: " + posesSeen + ", zoom jumped " + zoomJumps + " times")
 						+ String.format(java.util.Locale.ROOT, " (camera %.2f to %.2f blocks away)", leastZoom, mostZoom) + (viewSteady ? "" : ")") + ", drops rode " + dropsRode + " landed " + dropsLanded
@@ -814,7 +1614,9 @@ public final class StuffSelfTest {
 			}
 			lastPose = pose;
 			posesSeen.add(pose.name());
-			if (minecraft.options.getCameraType() == CameraType.THIRD_PERSON_BACK) {
+			// The camera is where the last frame put it: the first tick after the view turns to third person can come
+			// before a frame is drawn from there, still at the eyes (0.15 blocks), which is no jump anyone sees.
+			if (minecraft.options.getCameraType() == CameraType.THIRD_PERSON_BACK && Compat.cameraDetached()) {
 				double zoom = Compat.cameraPosition().distanceTo(minecraft.player.getEyePosition());
 				if (lastZoom >= 0.0 && Math.abs(zoom - lastZoom) > ZOOM_JUMP) {
 					zoomJumps++;
@@ -888,7 +1690,7 @@ public final class StuffSelfTest {
 		}
 	}
 
-	private static ServerRagdoll body(MinecraftServer server, int entityId) {
+	static ServerRagdoll body(MinecraftServer server, int entityId) {
 		for (ServerLevel level : server.getAllLevels()) {
 			for (ServerRagdoll ragdoll : ServerRagdolls.in(level)) {
 				if (ragdoll.entityId == entityId && !ragdoll.ended) {
@@ -905,7 +1707,7 @@ public final class StuffSelfTest {
 		return items.isEmpty() ? null : items.getFirst();
 	}
 
-	private static int id(MinecraftServer server, String name) {
+	static int id(MinecraftServer server, String name) {
 		return onServer(server, () -> {
 			Entity entity = server.overworld().getEntity(uuid(name));
 			if (entity == null) {
@@ -926,7 +1728,7 @@ public final class StuffSelfTest {
 	}
 
 	/** The id as summon's NBT wants it: four ints. */
-	private static String uuidOf(String name) {
+	static String uuidOf(String name) {
 		java.util.UUID id = uuid(name);
 		long hi = id.getMostSignificantBits(), lo = id.getLeastSignificantBits();
 		return "UUID:[I;" + (int) (hi >> 32) + "," + (int) hi + "," + (int) (lo >> 32) + "," + (int) lo + "]";
@@ -937,11 +1739,11 @@ public final class StuffSelfTest {
 	}
 
 	/** Runs on the server's thread and waits for it: the server's bodies are only safe to look at there. */
-	private static <T> T onServer(MinecraftServer server, Supplier<T> what) {
+	static <T> T onServer(MinecraftServer server, Supplier<T> what) {
 		return CompletableFuture.supplyAsync(what, server).join();
 	}
 
-	private static void run(MinecraftServer server, String... commands) {
+	static void run(MinecraftServer server, String... commands) {
 		server.execute(() -> {
 			for (String command : commands) {
 				server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
@@ -949,7 +1751,7 @@ public final class StuffSelfTest {
 		});
 	}
 
-	private static void log(String message) {
+	static void log(String message) {
 		RagdollStuff.LOGGER.info("SELFTEST {}", message);
 	}
 }
