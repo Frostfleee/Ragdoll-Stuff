@@ -133,6 +133,7 @@ final class NeoForgeGlue {
 		String category = "key.categories.ragdollstuff";
 		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", KEY_R, category);
 		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
+		StuffClient.addKeys();
 		modBus.addListener(RegisterKeyMappingsEvent.class, event -> {
 			event.register(StuffClient.ragdollKey);
 			event.register(com.frostfleee.ragdollstuff.client.CorpseClient.lootKey);

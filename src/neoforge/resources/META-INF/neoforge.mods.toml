@@ -36,10 +36,10 @@ versionRange = "[${libraryVersion},)"
 ordering = "AFTER"
 side = "BOTH"
 
-# Ragdoll Deaths is optional; an older one than 1.2.2 carries an older copy of the library, which this mod cannot use.
+# Ragdoll Deaths is optional; an older one than 1.2.4 carries an older copy of the library, which this mod cannot use.
 [[dependencies.ragdollstuff]]
 modId = "ragdolldeaths"
 type = "optional"
-versionRange = "[1.2.2,)"
+versionRange = "[1.2.4,)"
 ordering = "NONE"
 side = "BOTH"

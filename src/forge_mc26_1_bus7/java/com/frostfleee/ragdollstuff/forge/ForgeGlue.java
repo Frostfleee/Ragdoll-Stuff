@@ -5,7 +5,7 @@ import com.frostfleee.ragdollstuff.RagdollStuff;
 import com.frostfleee.ragdollstuff.StuffEntities;
 import com.frostfleee.ragdollstuff.client.CorpseClient;
 import com.frostfleee.ragdollstuff.client.StuffClient;
-import com.frostfleee.ragdollstuff.client.StuffConfigScreen;
+import com.frostfleee.lib.client.RagdollSettings;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.Registries;
@@ -129,10 +129,11 @@ final class ForgeGlue {
 	static void client(FMLJavaModLoadingContext context) {
 		StuffClient.setUp();
 		context.registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
-				() -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new StuffConfigScreen(parent)));
+				() -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new RagdollSettings(parent)));
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
 		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", StuffClient.keyCode("r"), category);
 		CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
+		StuffClient.addKeys();
 		RegisterKeyMappingsEvent.BUS.addListener(event -> {
 			event.register(StuffClient.ragdollKey);
 			event.register(CorpseClient.lootKey);

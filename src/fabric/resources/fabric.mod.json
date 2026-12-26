@@ -40,7 +40,7 @@
 		"frostfleeelib": ">=${libraryVersion}"
 	},
 	"breaks": {
-		"ragdolldeaths": "<1.2.2"
+		"ragdolldeaths": "<1.2.4"
 	},
 	"suggests": {
 		"modmenu": "*"

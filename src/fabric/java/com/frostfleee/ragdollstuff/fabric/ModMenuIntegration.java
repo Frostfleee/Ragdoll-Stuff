@@ -1,6 +1,6 @@
 package com.frostfleee.ragdollstuff.fabric;
 
-import com.frostfleee.ragdollstuff.client.StuffConfigScreen;
+import com.frostfleee.lib.client.RagdollSettings;
 import com.terraformersmc.modmenu.api.ConfigScreenFactory;
 import com.terraformersmc.modmenu.api.ModMenuApi;
 
@@ -8,6 +8,6 @@ import com.terraformersmc.modmenu.api.ModMenuApi;
 public final class ModMenuIntegration implements ModMenuApi {
 	@Override
 	public ConfigScreenFactory<?> getModConfigScreenFactory() {
-		return StuffConfigScreen::new;
+		return RagdollSettings::new;
 	}
 }

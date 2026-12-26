@@ -8,8 +8,10 @@ plugins {
 // against it, loads it in the game, and nests it in this jar. Run it with ./gradlew -p forge build from the project root.
 def src = rootDir.toPath().resolve('../src').normalize().toFile()
 def compat = project.compat
+// 1.20.x, whose jar is built for Java 17, the oldest any of those versions runs on.
+def before121 = compat.startsWith('mc1_20')
 // The player corpse: the game's mannequin from 1.21.9, an entity of this mod's own before (src/corpse_old).
-def corpse = ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
+def corpse = before121 || ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
 def libraryJar = file(project.library_jar)
 // Forge 56 (Minecraft 1.21.6) moved to a new event bus, whose events became records in Forge 59 (1.21.9): -Pforge_bus=6
 // builds the client half for the old bus, -Pforge_bus=7class for Forge 56 to 58, and the default for Forge 59 and later.
@@ -126,7 +128,7 @@ processResources {
 	}
 	// Forge ships stock Mixin 0.8.7, which knows compatibility levels up to JAVA_21 and rejects JAVA_25.
 	filesMatching('ragdollstuff.mixins.json') {
-		filter { it.replace('"JAVA_25"', '"JAVA_21"') }
+		filter { it.replace('"JAVA_25"', before121 ? '"JAVA_17"' : '"JAVA_21"') }
 		// Before 1.21.9 there is no mannequin: the corpse is this mod's own entity (src/corpse_old).
 		if (corpse == 'old') {
 			filter { it.contains('"MannequinAccess"') ? '' : it }

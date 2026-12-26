@@ -107,8 +107,17 @@ class StuffConfigTest {
 		StuffConfig.load();
 		assertFalse(StuffConfig.get().bodyInteractions, "the old key is still read");
 		assertTrue(StuffConfig.get().bodyInteractionsGuide, "the guide is on by default");
+		assertTrue(StuffConfig.get().bodyInteractionsOutline, "the outline is on by default");
 		String saved = Files.readString(folder.resolve("ragdollstuff.json"));
 		assertTrue(saved.contains("\"bodyInteractions\": false"), saved);
 		assertFalse(saved.contains("handleBodies"), "it is saved under the new name: " + saved);
+	}
+
+	@Test
+	void thePlayerCorpseIsNoMobToSwitchOff() {
+		StuffConfig config = new StuffConfig();
+		config.disabledMobs = new java.util.ArrayList<>(java.util.List.of("zombie", "RagdollStuff:player_corpse"));
+		config.sanitize();
+		assertEquals(java.util.List.of("minecraft:zombie"), config.disabledMobs);
 	}
 }

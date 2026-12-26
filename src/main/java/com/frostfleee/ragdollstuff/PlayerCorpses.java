@@ -12,8 +12,6 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
@@ -138,7 +136,7 @@ public final class PlayerCorpses {
 				}),
 				// Which parts are still joined (a corpse in pieces stays in pieces); a corpse saved before 1.0.1 is whole.
 				Codec.INT.listOf().optionalFieldOf("pieces", List.of()).forGetter(s -> java.util.Arrays.stream(s.pieces()).boxed().toList()),
-				ItemStack.OPTIONAL_CODEC.listOf().fieldOf("items").forGetter(s -> {
+				GameApi.STACKS.listOf().fieldOf("items").forGetter(s -> {
 					List<ItemStack> items = new ArrayList<>(SLOTS);
 					for (int i = 0; i < SLOTS; i++) {
 						items.add(s.corpse().items.getItem(i));
@@ -482,8 +480,8 @@ public final class PlayerCorpses {
 			return;
 		}
 		try {
-			CompoundTag tag = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-			FILE_CODEC.parse(server.registryAccess().createSerializationContext(NbtOps.INSTANCE), tag)
+			CompoundTag tag = GameApi.readFile(path);
+			FILE_CODEC.parse(net.minecraft.resources.RegistryOps.create(NbtOps.INSTANCE, server.registryAccess()), tag)
 					.resultOrPartial(problem -> RagdollStuff.LOGGER.warn("Some saved player corpses could not be read: {}", problem))
 					.ifPresent(AWAY::addAll);
 		} catch (java.io.IOException | RuntimeException e) {
@@ -509,10 +507,12 @@ public final class PlayerCorpses {
 			if (all.isEmpty()) {
 				java.nio.file.Files.deleteIfExists(path);
 			} else {
-				net.minecraft.nbt.Tag tag = FILE_CODEC.encodeStart(server.registryAccess().createSerializationContext(NbtOps.INSTANCE), all).getOrThrow();
+				net.minecraft.nbt.Tag tag = FILE_CODEC.encodeStart(net.minecraft.resources.RegistryOps.create(NbtOps.INSTANCE, server.registryAccess()), all).resultOrPartial(problem -> {
+					throw new IllegalStateException(problem);
+				}).orElseThrow();
 				java.nio.file.Files.createDirectories(path.getParent());
 				java.nio.file.Path temp = path.resolveSibling(path.getFileName() + ".tmp");
-				NbtIo.writeCompressed((CompoundTag) tag, temp);
+				GameApi.writeFile((CompoundTag) tag, temp);
 				java.nio.file.Files.move(temp, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
 			}
 			dirty = false;

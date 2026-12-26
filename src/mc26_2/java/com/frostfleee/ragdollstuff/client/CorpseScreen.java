@@ -9,7 +9,6 @@ import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Avatar;
@@ -125,17 +124,22 @@ public final class CorpseScreen extends AbstractContainerScreen<CorpseMenu> {
 		// A chest screen's top with its title line; the inventory screen from its first slots down to the hotbar, its
 		// crafting grid painted over; then a chest screen's player inventory.
 		int shift = CorpseMenu.TITLE_SPACE;
-		graphics.blit(RenderPipelines.GUI_TEXTURED, CHEST, x, y, 0.0F, 0.0F, 176, 17, 256, 256);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, INVENTORY_LOCATION, x, y + 17, 0.0F, 7.0F, 176, 153, 256, 256);
+		picture(graphics, CHEST, x, y, 0, 17);
+		picture(graphics, INVENTORY_LOCATION, x, y + 17, 7, 153);
 		// Up to x 171: the result slot's right edge (x 170) would show as a thin white line.
 		graphics.fill(x + 96, y + shift + 7, x + 171, y + shift + 60, 0xFFC6C6C6);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, CHEST, x, y + shift + 160, 0.0F, 126.0F, 176, 96, 256, 256);
+		picture(graphics, CHEST, x, y + shift + 160, 126, 96);
 		findCorpse(Minecraft.getInstance());
 		if (model != null && corpse != null) {
 			model.copy(corpse);
 			modelDrawn++;
 			InventoryScreen.extractEntityInInventoryFollowsMouse(graphics, x + 26, y + shift + 8, x + 75, y + shift + 78, 30, 0.0625F, mouseX, mouseY, model);
 		}
+	}
+
+	/** A strip of a 256 by 256 picture, 176 wide, from this row down. Without a pipeline: 26.3 moved its class, and one jar runs on 26.2 and 26.3. */
+	private static void picture(GuiGraphicsExtractor graphics, net.minecraft.resources.Identifier picture, int x, int y, int row, int height) {
+		graphics.blit(picture, x, y, x + 176, y + height, 0.0F, 176 / 256.0F, row / 256.0F, (row + height) / 256.0F);
 	}
 
 	@Override

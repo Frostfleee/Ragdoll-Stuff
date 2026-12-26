@@ -5,4 +5,9 @@ pluginManagement {
 	}
 }
 
+// Java 17, for Minecraft 1.20 to 1.20.4, is fetched by Gradle where the computer has none.
+plugins {
+	id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
 rootProject.name = 'ragdoll-stuff-neoforge'

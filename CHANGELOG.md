@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.2
+
+- Minecraft 26.4 and 26.4.1 on Fabric, NeoForge and Forge.
+- A new settings screen, the one Ragdoll Deaths 1.2.4 has: sections down the side with their icons, smooth scrolling, a search box, what each setting does written under it, and the name of every setting you changed in italics, with an arrow that puts it back.
+- Ragdoll Settings, one screen for both mods: with Ragdoll Deaths 1.2.4 installed too, opening either mod's settings shows the sections of both. Body Interactions, Body Interactions Guide and Fight Through Bodies are one switch each, which sets both mods, and each mob in the grid has a Death choice and an Alive choice.
+- A key for every switch: the small button beside a switch picks a key that turns it on and off in the middle of a game, and the Keybinds section lists them all, with Go Ragdoll / Get Up and Loot Corpse first. They are Minecraft's own keys: the game's Controls show and change the same ones, under Ragdoll Stuff. None is set at first. On a server that keeps its own settings, a key pressed says so.
+- The Ragdoll Key setting is removed: Players decides whether players can go ragdoll, with the key (R) too.
+- Body Interactions Outline: the outline around the body you look at or hold has its own switch, under Body Interactions Guide. On by default.
+- The grid of mobs shows the living mobs when you open the settings from the main menu.
+- Players push bodies as hard as they walk into them, and can swing a corpse that hangs nailed to a wall.
+- With Ragdoll Deaths, corpses the server runs can be nailed to a wall by the arrow that killed them, for every player to see. The server's `ragdolldeaths.json` decides Arrow Sync and Arrows Nail Bodies to Walls for everyone on it.
+- Fixed: looting a player's corpse crashed the game on Minecraft 26.2.
+- Fixed: with Ragdoll Deaths, a mob killed by its first hit slumped where it stood. The killing blow now throws its corpse.
+- Vanilla Options, where the Never Ragdoll list is picked, is a grid of every mob in the game and in your mods, each moving in its own 3D preview and looking at your mouse, with two choices, Ragdoll or Never.
+- Minecraft 1.20 to 1.20.6 on Fabric and Quilt, 1.20.1 to 1.20.6 on NeoForge, and 1.20 to 1.20.4 and 1.20.6 on Forge (there is no Forge for 1.20.5).
+- Three jars for each loader: one for 1.20.x, one for 1.21.x and one for 26.x.
+- New setting Fight Through Bodies (on by default, each player's own): turns the fix below on or off for living ragdolls. Corpses follow Ragdoll Deaths' setting of the same name.
+- Fixed: bodies got in the way of a fight: a swing at the next mob picked up the body lying in front of it. While you are fighting, your clicks now go through bodies, and a hostile mob behind a body is hit. Stop swinging for a moment and you can hold and push bodies again.
+- Fixed: players' corpses looked broken with 3D Skin Layers while Ragdoll Deaths' Knees and Elbows is on: the raised skin layer stayed straight around bent arms and legs. It now bends with them.
+- Dead ghasts' corpses lose their lift slowly: they hang a moment, then sink faster and faster, swaying from side to side, as in Ragdoll Deaths 1.2.4.
+- Fixed: on Forge and NeoForge, mods that make extra client worlds (Sable) cleared every body lying around, and the mod ran in the middle of the game's own login to a server. It now waits until you are in the world, as on Fabric.
+- Fixed: corpses showed scrambled skins with Sodium, when blood or lava burns were on them (villagers, pillagers and many other mobs) or with Knees and Elbows on.
+
 ## 1.0.1
 
 - Lootable player corpses (with Ragdoll Deaths on the server, and the game rule keepInventory off): a dead player's items stay in their corpse, in the slots they had, instead of spilling on the ground. The corpse lies in the player's skin, wearing what is left of their armor, and is an entity of its own (Player Corpse). Look at it and press Loot Corpse (E) to open it: its items, with the corpse drawn beside them, ready to take or shift-click. Only its owner may loot it unless the server's `lootOthersCorpses` is on. It lasts 5 minutes while its chunk is loaded, then lets go of what it holds; a chunk that unloads keeps it. The dead player sees their own corpse while they lie dead. `lootablePlayerCorpses` (on by default) turns it off.

@@ -9,8 +9,11 @@ plugins {
 // Run it with ./gradlew -p legacy build -Pminecraft_version=... -Pcompat=... -Plibrary_jar=... from the project root.
 def src = rootDir.toPath().resolve('../src').normalize().toFile()
 def compat = project.compat
+// 1.20.x, whose jar is built for Java 17, the oldest any of those versions runs on.
+def before121 = compat.startsWith('mc1_20')
+def javaRelease = before121 ? 17 : 21
 // The player corpse: the game's mannequin from 1.21.9, an entity of this mod's own before (src/corpse_old).
-def corpse = ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
+def corpse = before121 || ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
 def loader = project.findProperty('loader') ?: 'fabric'
 def libraryJar = file(project.library_jar)
 // The game here is mapped while building, which only works for a jar in Fabric's format: a Quilt build compiles against
@@ -152,33 +155,33 @@ processResources {
 	filesMatching(["fabric.mod.json", "quilt.mod.json"]) {
 		expand props
 		// 1.21.x runs on Java 21.
-		filter { it.replace('">=25"', '">=21"') }
+		filter { it.replace('">=25"', "\">=$javaRelease\"") }
 		// The jar is mapped to Fabric's intermediary names; Quilt assumes its own hashed names unless told, and refuses it.
 		filter { it.replace('"group": "com.frostfleee",', '"group": "com.frostfleee", "intermediate_mappings": "net.fabricmc:intermediary",') }
 	}
 	// 1.21.x runs on Java 21: the mixins are built for it.
 	filesMatching('ragdollstuff.mixins.json') {
-		filter { it.replace('JAVA_25', 'JAVA_21') }
+		filter { it.replace('JAVA_25', "JAVA_$javaRelease") }
 		// Before 1.21.9 there is no mannequin: the corpse is this mod's own entity (src/corpse_old).
 		if (corpse == 'old') {
 			filter { it.contains('"MannequinAccess"') ? '' : it }
 		}
 		// 1.21 and 1.21.1 take hits with a mixin of their own (src/fabric_mc1_21_0, LivingHurtMixin).
-		if (compat == 'mc1_21_0') {
+		if (compat == 'mc1_21_0' || before121) {
 			filter { it.replace('"MobAiMixin"', '"MobAiMixin", "LivingHurtMixin"') }
 		}
 	}
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 21
+	it.options.release = javaRelease
 	it.options.encoding = 'UTF-8'
 }
 
 java {
 	toolchain.languageVersion = JavaLanguageVersion.of(21)
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
+	sourceCompatibility = JavaVersion.toVersion(javaRelease)
+	targetCompatibility = JavaVersion.toVersion(javaRelease)
 }
 
 jar {

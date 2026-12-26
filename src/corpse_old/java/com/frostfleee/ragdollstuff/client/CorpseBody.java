@@ -1,14 +1,11 @@
 package com.frostfleee.ragdollstuff.client;
 
+import com.frostfleee.ragdollstuff.CorpseData;
 import com.frostfleee.ragdollstuff.PlayerCorpseEntity;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import java.util.UUID;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.player.RemotePlayer;
-import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -19,7 +16,7 @@ import net.minecraft.network.syncher.SynchedEntityData;
  * player's skin. The server's CorpseMannequin lays out its entity data as a player's, then who it was, which this
  * defines in the same order.
  */
-public final class CorpseBody extends RemotePlayer implements PlayerCorpseEntity {
+public final class CorpseBody extends StandInPlayer implements PlayerCorpseEntity {
 	private static final EntityDataAccessor<String> OWNER = SynchedEntityData.defineId(CorpseBody.class, EntityDataSerializers.STRING);
 	private static final EntityDataAccessor<String> OWNER_NAME = SynchedEntityData.defineId(CorpseBody.class, EntityDataSerializers.STRING);
 	private static final EntityDataAccessor<String> SKIN = SynchedEntityData.defineId(CorpseBody.class, EntityDataSerializers.STRING);
@@ -35,12 +32,11 @@ public final class CorpseBody extends RemotePlayer implements PlayerCorpseEntity
 	}
 
 	@Override
-	protected void defineSynchedData(SynchedEntityData.Builder builder) {
-		super.defineSynchedData(builder);
-		builder.define(OWNER, "");
-		builder.define(OWNER_NAME, "");
-		builder.define(SKIN, "");
-		builder.define(SKIN_SIGNATURE, "");
+	void defineOwn(CorpseData data) {
+		data.define(OWNER, "");
+		data.define(OWNER_NAME, "");
+		data.define(SKIN, "");
+		data.define(SKIN_SIGNATURE, "");
 	}
 
 	/** The dead player's profile: their UUID, name and skin, as far as the server sent them. */
@@ -59,15 +55,8 @@ public final class CorpseBody extends RemotePlayer implements PlayerCorpseEntity
 	}
 
 	@Override
-	public PlayerSkin getSkin() {
-		return skinOf(owner());
-	}
-
-	/** A player's skin: as the server lists them while they are online, otherwise from their profile. */
-	static PlayerSkin skinOf(GameProfile profile) {
-		Minecraft minecraft = Minecraft.getInstance();
-		PlayerInfo online = minecraft.getConnection() == null ? null : minecraft.getConnection().getPlayerInfo(profile.getId());
-		return online != null ? online.getSkin() : minecraft.getSkinManager().getInsecureSkin(profile);
+	GameProfile skinOwner() {
+		return owner();
 	}
 
 	@Override

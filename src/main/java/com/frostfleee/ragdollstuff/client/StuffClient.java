@@ -30,8 +30,10 @@ public final class StuffClient {
 		com.frostfleee.ragdollstuff.Limp.onClient = entity -> RemoteRagdolls.isLimp(entity.getId());
 		// The bodies the server runs are held and pushed through the server.
 		com.frostfleee.lib.client.BodyHandling.server = StuffClient::send;
-		// Its guide follows this mod's own Body Interactions Guide setting.
+		// Its guide and outline follow this mod's own settings.
 		com.frostfleee.lib.client.BodyHandling.serverGuide = () -> com.frostfleee.ragdollstuff.StuffConfig.get().bodyInteractionsGuide;
+		com.frostfleee.lib.client.BodyHandling.serverOutline = () -> com.frostfleee.ragdollstuff.StuffConfig.get().bodyInteractionsOutline;
+		com.frostfleee.lib.client.BodyHandling.serverFight = () -> com.frostfleee.ragdollstuff.StuffConfig.get().fightThroughBodies;
 	}
 
 	/**
@@ -45,6 +47,12 @@ public final class StuffClient {
 	/** Once, when the game starts. */
 	public static void setUp() {
 		CorpseLook.setUp();
+		StuffSettings.register();
+	}
+
+	/** Once {@link #ragdollKey} and the loot key are made. */
+	public static void addKeys() {
+		StuffSettings.addKeys();
 	}
 
 	/** The client joined a server (or a single player world): tell it this player has the mod. */

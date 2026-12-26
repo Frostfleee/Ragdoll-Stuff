@@ -26,7 +26,7 @@ import net.minecraft.world.level.Level;
  * layers and the armor and held items still in the corpse. It is a real entity: commands find it ({@code /kill @e},
  * its UUID), and killing it ends the corpse.
  */
-public final class CorpseMannequin extends LivingEntity implements PlayerCorpseEntity {
+public final class CorpseMannequin extends LaidOutEntity implements PlayerCorpseEntity {
 	// A player's own entity data, in a player's order: a client reads them into its stand-in player.
 	private static final EntityDataAccessor<Float> ABSORPTION = SynchedEntityData.defineId(CorpseMannequin.class, EntityDataSerializers.FLOAT);
 	private static final EntityDataAccessor<Integer> SCORE = SynchedEntityData.defineId(CorpseMannequin.class, EntityDataSerializers.INT);
@@ -56,18 +56,17 @@ public final class CorpseMannequin extends LivingEntity implements PlayerCorpseE
 	}
 
 	@Override
-	protected void defineSynchedData(SynchedEntityData.Builder builder) {
-		super.defineSynchedData(builder);
-		builder.define(ABSORPTION, 0.0F);
-		builder.define(SCORE, 0);
-		builder.define(LAYERS, (byte) 0);
-		builder.define(MAIN_ARM, (byte) HumanoidArm.RIGHT.getId());
-		builder.define(SHOULDER_LEFT, new CompoundTag());
-		builder.define(SHOULDER_RIGHT, new CompoundTag());
-		builder.define(OWNER, "");
-		builder.define(OWNER_NAME, "");
-		builder.define(SKIN, "");
-		builder.define(SKIN_SIGNATURE, "");
+	void defineOwn(CorpseData data) {
+		data.define(ABSORPTION, 0.0F);
+		data.define(SCORE, 0);
+		data.define(LAYERS, (byte) 0);
+		data.define(MAIN_ARM, (byte) HumanoidArm.RIGHT.getId());
+		data.define(SHOULDER_LEFT, new CompoundTag());
+		data.define(SHOULDER_RIGHT, new CompoundTag());
+		data.define(OWNER, "");
+		data.define(OWNER_NAME, "");
+		data.define(SKIN, "");
+		data.define(SKIN_SIGNATURE, "");
 	}
 
 	/** Dressed as this dead player: their skin (with the layers they show) and their main arm. */
@@ -83,8 +82,8 @@ public final class CorpseMannequin extends LivingEntity implements PlayerCorpseE
 		entityData.set(OWNER, dead.getUUID().toString());
 		entityData.set(OWNER_NAME, dead.getGameProfile().getName());
 		Property skin = dead.getGameProfile().getProperties().get("textures").stream().findFirst().orElse(null);
-		entityData.set(SKIN, skin == null ? "" : skin.value());
-		entityData.set(SKIN_SIGNATURE, skin == null || skin.signature() == null ? "" : skin.signature());
+		entityData.set(SKIN, skin == null ? "" : value(skin));
+		entityData.set(SKIN_SIGNATURE, skin == null || signature(skin) == null ? "" : signature(skin));
 		setYRot(dead.getYRot());
 		yBodyRot = dead.yBodyRot;
 	}

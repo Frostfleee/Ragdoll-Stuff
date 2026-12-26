@@ -44,6 +44,7 @@ It does not look at the pictures and tries a dedicated server only on Fabric: th
 - [ ] Holding a body, press F5 (both third person views) and turn fast: the outline stays on it the whole time
 - [ ] Holding a body, press the right mouse button: it is let go and shoved, and a second player sees your arm swing
 - [ ] Body Interactions Guide off (in your own settings): no key caps; Body Interactions off on the server: nobody can hold or push
+- [ ] Body Interactions Outline off (in your own settings): no outline on a living body you look at or hold
 - [ ] A `config/ragdollstuff.json` with `"handleBodies": false` from a test build: Body Interactions comes up off and the file is saved with `"bodyInteractions": false`
 - [ ] A second player looks at the body the first one holds: red outline, "Already being held!", and their left and right clicks do nothing to it
 - [ ] Out of reach, behind a block, or your own ragdoll: no outline, no text
@@ -57,7 +58,7 @@ It does not look at the pictures and tries a dedicated server only on Fabric: th
 - [ ] Ragdoll Deaths 1.2.2-beta next to this: the game refuses to start, naming Ragdoll Deaths 1.2.2 as needed
 
 **Settings screen**
-- [ ] Every setting has a name and tooltip in all 25 languages; Never Ragdoll takes ids separated by commas (a bare name means minecraft:), starts with minecraft:sulfur_cube, and a mob in it never goes limp
+- [ ] Every setting has a name and tooltip in all 25 languages; `disabledMobs` in the file takes ids separated by commas (a bare name means minecraft:), starts with minecraft:sulfur_cube, and a mob in it never goes limp
 - [ ] With Ragdoll Deaths too: Blood and Stuck Arrows show on the server's bodies, and every death has one body, not two
 
 ## 2. New in 1.0.1
@@ -104,6 +105,40 @@ The self-test's corpse (steps 1026 to 1060) is taken away as if its owner left t
 - [ ] Cast a fishing rod at a zombie's corpse and at a player's corpse: the bobber sticks to the part it hit and moves with it; reeling in pulls the corpse toward you, and the rod loses durability; with `fishableCorpses` off the bobber passes through
 - [ ] Die with items and Dismemberment on, carry an arm of your corpse away, reopen the world: the corpse is there in the same parts, where they lay, and the items are in it
 - [ ] The settings' Player Corpses section shows the 4 switches with their tooltips, in your language
+
+## 5. New in 1.0.2
+
+- [ ] Fight Through Bodies off in Ragdoll Stuff's settings: a click on a limp mob in a fight holds it; on: it does not
+- [ ] In a crowd of mobs on a server: hit one mob after another with a sword, then an axe: no swing picks up a body, and a shield goes up with a body in front of you. Stop for about a second: the body looked at is outlined and can be held
+
+- [ ] A ghast killed high over the Nether, with the corpses the server runs: it hangs a moment, sinks and sways from side to side, then drops, the same for every player
+- [ ] On NeoForge 1.21.1 with Sable: join a server; the game gets in, and limp bodies and corpses stay when Sable's contraptions are about
+
+3D Skin Layers and Sodium. Ragdoll Deaths' `LAYERS=1 SODIUM=1 ./selftest-all.sh fabric 26.2-26.3` checks the shared drawing code with both mods; it does not look at corpses run by a server:
+
+- [ ] With 3D Skin Layers and Sodium, and Ragdoll Deaths' Knees and Elbows on: a dead player's corpse has its raised skin layer bending with each arm and leg, for the player who died and for another player
+- [ ] With Sodium and Blood on: a villager, a pillager and a cow hit a few times and killed keep their own skin, with the blood where they were hit
+
+Minecraft 1.20 to 1.20.6. `jartest/jartest.sh` of Frostfleee Library Modules installs a loader as a player does, puts only the finished jars in its `mods` folder and runs the self-test on each game version. It does not look at the pictures, and it does not use other mods:
+
+- [ ] A dedicated server for 1.20.1 on Forge and on Fabric with two players: a hard hit makes a zombie go limp for both, and one player sees the other hold its body
+- [ ] The same server with Ragdoll Deaths: a player's corpse keeps their items, and they can be taken out
+
+Ragdoll Settings with both mods installed (Ragdoll Stuff's self-test opens it with Ragdoll Deaths and alone, counts its sections and clicks both choices of a mob):
+
+- [ ] It opens from either mod's *Config*, titled *Ragdoll Settings*, with 14 sections under Basics, Bodies, Living, Looks, World and Controls
+- [ ] Body Interactions, its Guide and Fight Through Bodies are there once; after *Done*, `ragdolldeaths.json` and `ragdollstuff.json` both have the new value
+- [ ] Each mob in Vanilla Options has a Death choice and an Alive choice; each is kept after a restart, in `excludedEntities` and `disabledMobs`
+- [ ] *Reset to Defaults* then *Done* resets both files
+- [ ] With only one of the mods, the same screen has that mod's sections alone: 12 for Ragdoll Deaths, 4 for Ragdoll Stuff
+- [ ] In a small window the sections down the side scroll with the wheel and with their own scrollbar, and keep their size
+
+The settings screen, the one Ragdoll Deaths 1.2.4 has (its TESTING.md, section 24, lists what to try):
+
+- [ ] *Mods → Ragdoll Stuff → Configure* on 1.20.1, 1.21.1 and 26.x: sections down the side, each setting's text under its name, nothing cut off
+- [ ] Search `corpse`: the Player Corpses switches show; change one, the arrow beside its name puts it back; *Done* saves, and it is kept after a restart
+- [ ] On a server with Ragdoll Deaths too, `arrowSync` and `arrowsNailBodies` in the server's `ragdolldeaths.json`: both players see arrows and nailed corpses by the server's values, whatever their own settings say
+- [ ] Vanilla Options shows a card for every mob and none for player corpses, playing its idle animation and looking at the mouse; the sulfur cube starts at *Never* where the game has it; pick *Never* for a zombie and it never goes limp
 
 ## Reporting
 

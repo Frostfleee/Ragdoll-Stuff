@@ -124,6 +124,7 @@ final class NeoForgeGlue {
 		KeyMapping.Category category = new KeyMapping.Category(ResourceLocation.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
 		StuffClient.ragdollKey = new KeyMapping("key.ragdollstuff.ragdoll", StuffClient.keyCode("r"), category);
 		CorpseClient.lootKey = new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category);
+		StuffClient.addKeys();
 		modBus.addListener(RegisterKeyMappingsEvent.class, event -> {
 			event.registerCategory(category);
 			event.register(StuffClient.ragdollKey);

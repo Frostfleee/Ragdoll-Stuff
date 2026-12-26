@@ -1,7 +1,7 @@
 package com.frostfleee.ragdollstuff.neoforge;
 
 import com.frostfleee.ragdollstuff.RagdollStuff;
-import com.frostfleee.ragdollstuff.client.StuffConfigScreen;
+import com.frostfleee.lib.client.RagdollSettings;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -12,7 +12,7 @@ import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 @Mod(value = RagdollStuff.MOD_ID, dist = Dist.CLIENT)
 public final class NeoForgeClient {
 	public NeoForgeClient(IEventBus modBus, ModContainer container) {
-		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new StuffConfigScreen(parent));
+		container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new RagdollSettings(parent));
 		NeoForgeGlue.client(modBus);
 	}
 }

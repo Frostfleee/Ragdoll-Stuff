@@ -42,6 +42,17 @@ public final class GameApi {
 		return entity.entityTags();
 	}
 
+	/** An item stack as saved with a corpse, the empty one too. */
+	static final com.mojang.serialization.Codec<net.minecraft.world.item.ItemStack> STACKS = net.minecraft.world.item.ItemStack.OPTIONAL_CODEC;
+
+	static net.minecraft.nbt.CompoundTag readFile(java.nio.file.Path path) throws java.io.IOException {
+		return net.minecraft.nbt.NbtIo.readCompressed(path, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+	}
+
+	static void writeFile(net.minecraft.nbt.CompoundTag tag, java.nio.file.Path path) throws java.io.IOException {
+		net.minecraft.nbt.NbtIo.writeCompressed(tag, path);
+	}
+
 	private GameApi() {
 	}
 }

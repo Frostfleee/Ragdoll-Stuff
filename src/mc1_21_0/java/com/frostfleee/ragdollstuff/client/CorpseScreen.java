@@ -7,8 +7,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.RemotePlayer;
-import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
@@ -51,7 +49,7 @@ public final class CorpseScreen extends AbstractContainerScreen<CorpseMenu> {
 	/** For the self-test's log: what the model box has. */
 	String describeModel() {
 		return model == null ? "no model (corpse " + corpse + ")" : "model " + model.getGameProfile().getName() + " drawn " + modelDrawn + " times, invisible " + model.isInvisible()
-				+ ", spectator " + model.isSpectator() + ", head " + model.getItemBySlot(EquipmentSlot.HEAD).getItem() + ", skin " + model.getSkin().texture();
+				+ ", spectator " + model.isSpectator() + ", head " + model.getItemBySlot(EquipmentSlot.HEAD).getItem() + ", skin " + model.skinTexture();
 	}
 
 	/** For the self-test: saves a screenshot of the game as it is now, for a look by hand. */
@@ -80,7 +78,7 @@ public final class CorpseScreen extends AbstractContainerScreen<CorpseMenu> {
 	}
 
 	/** A player model in the corpse's skin, never in the level. */
-	static final class Model extends RemotePlayer {
+	static final class Model extends StandInPlayer {
 		private final GameProfile owner;
 
 		Model(ClientLevel level, GameProfile owner) {
@@ -92,8 +90,8 @@ public final class CorpseScreen extends AbstractContainerScreen<CorpseMenu> {
 		}
 
 		@Override
-		public PlayerSkin getSkin() {
-			return CorpseBody.skinOf(owner);
+		GameProfile skinOwner() {
+			return owner;
 		}
 
 		/** No name tag over it: the game puts one over every player but the one you are. */

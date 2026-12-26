@@ -10,10 +10,10 @@ filter=${2:-}
 
 # Each run loads the Frostfleee Library Modules jar of its loader and game versions (built by the library's build-all.sh).
 LIBRARY_VERSION=$(grep '^library_version=' gradle.properties | cut -d= -f2)
-LIBRARY="$(cygpath -u "$LOCALAPPDATA")/frostfleeelib-build/library-jars"
-# And the Ragdoll Deaths jar (its release jars; run Ragdoll Deaths' release check, which builds them, first).
+LIBRARY="$(cygpath -u "$LOCALAPPDATA")/frostfleeelib-build/group-jars"
+# And the Ragdoll Deaths jar (its groups' jars; run Ragdoll Deaths' release check, which builds them, first).
 DEATHS_VERSION=$(grep '^mod_version=' "../Ragdoll Deaths/gradle.properties" | cut -d= -f2)
-DEATHS="$(cygpath -u "$(powershell.exe -NoProfile -Command "[Environment]::GetFolderPath('Desktop')" | tr -d '[:cntrl:]')")/Ragdoll Deaths/Builds"
+DEATHS="$(cygpath -u "$LOCALAPPDATA")/ragdolldeaths-build/group-jars"
 
 run() { # run <loader> <label> <selftest.sh arguments...>
 	local loader=$1 label=$2
@@ -26,6 +26,7 @@ run() { # run <loader> <label> <selftest.sh arguments...>
 		1.21.5 | 1.21.6-1.21.8) [ "$loader" != forge ] && group=1.21.5-1.21.8 ;;
 		26.1-edge) group=26.1.x ;;
 		26.2-edge) group=26.2-26.3 ;;
+		26.4-edge) group=26.4.x ;;
 		1.21.2-edge) group=1.21.2-1.21.4 ;;
 		1.21.5-edge) group=1.21.5-1.21.8 ;;
 		1.21-edge) group=1.21-1.21.1 ;;
@@ -68,13 +69,12 @@ for loader in fabric quilt; do
 	run $loader 1.21.9-1.21.10 $loader -Pminecraft_version=1.21.10 -Pcompat=mc1_21_9 -Pfabric_api_version=0.138.4+1.21.10 -Pmodmenu_version=16.0.0 '-Pminecraft_range=>=1.21.9 <1.21.11' -Pminecraft_range_name=1.21.9-1.21.10
 	run $loader 1.21.11 $loader -Pminecraft_version=1.21.11 -Pcompat=mc1_21_11 -Pfabric_api_version=0.141.6+1.21.11 -Pmodmenu_version=17.0.0 '-Pminecraft_range=>=1.21.11 <1.22' -Pminecraft_range_name=1.21.11
 done
-# 26.4 waits until all four loaders run it (no Forge 26.4 yet; Quilt Loader passes itself off as Fabric Loader 0.19.5,
-# and Fabric API for 26.4 needs 0.20). Its code (src/*mc26_4) stays; put these lines back, Quilt's in the loop above.
-#run fabric 26.4 fabric26 -Pminecraft_version=26.4 -Pcompat=mc26_4 -Pfabric_api_version=0.169.3+26.4 -Pmodmenu_version=22.0.0-rc.1 '-Pminecraft_range=>=26.4 <26.5' -Pminecraft_range_name=26.4
+# Not on Quilt: its loader passes itself off as Fabric Loader 0.19.5, and Fabric API for 26.4 needs 0.20.
+run fabric 26.4.x fabric26 -Pminecraft_version=26.4.1 -Pcompat=mc26_4 -Pfabric_api_version=0.170.0+26.4.1 -Pmodmenu_version=22.0.0-rc.3 '-Pminecraft_range=>=26.4 <26.5' -Pminecraft_range_name=26.4.x
 
 run neoforge 26.1.x neoforge -Pminecraft_version=26.1.2 -Pcompat=mc26_1 -Pneo_version=26.1.2.126 '-Pminecraft_range=[26.1,26.2)'
 run neoforge 26.2-26.3 neoforge -Pminecraft_version=26.3 -Pcompat=mc26_2 -Pneo_version=26.3.0.101 '-Pminecraft_range=[26.2,26.4)'
-#run neoforge 26.4 neoforge -Pminecraft_version=26.4 -Pcompat=mc26_4 -Pneo_version=26.4.0.2-beta '-Pminecraft_range=[26.4,26.5)'
+run neoforge 26.4.x neoforge -Pminecraft_version=26.4.1 -Pcompat=mc26_4 -Pneo_version=26.4.1.5-beta '-Pminecraft_range=[26.4,26.5)'
 run neoforge 1.21-1.21.1 neoforge -Pminecraft_version=1.21.1 -Pcompat=mc1_21_0 -Pneo_version=21.1.266 '-Pminecraft_range=[1.21,1.21.2)' -Pjava_version=21
 run neoforge 1.21.2-1.21.4 neoforge -Pminecraft_version=1.21.4 -Pcompat=mc1_21_2 -Pneo_version=21.4.161 '-Pminecraft_range=[1.21.2,1.21.5)' -Pjava_version=21
 run neoforge 1.21.5 neoforge -Pminecraft_version=1.21.5 -Pcompat=mc1_21_5 -Pneo_version=21.5.101 '-Pminecraft_range=[1.21.5,1.21.6)' -Pjava_version=21
@@ -84,6 +84,7 @@ run neoforge 1.21.11 neoforge -Pminecraft_version=1.21.11 -Pcompat=mc1_21_11 -Pn
 
 run forge 26.1.x forge -Pcompat=mc26_1 -Pforge_version=26.1.2-64.1.5 '-Pminecraft_range=[26.1,26.2)' '-Pforge_range=[62,)'
 run forge 26.2-26.3 forge -Pcompat=mc26_2 -Pforge_version=26.3-66.1.2 '-Pminecraft_range=[26.2,26.4)' '-Pforge_range=[65,)'
+run forge 26.4.x forge -Pcompat=mc26_4 -Pforge_version=26.4.1-68.0.1 '-Pminecraft_range=[26.4,26.5)' '-Pforge_range=[67,)'
 # Before Forge 60 (1.21.10) the jar carries MixinExtras; the event bus differs before Forge 56 and before Forge 59.
 run forge 1.21-1.21.1 forge -Pcompat=mc1_21_0 -Pforge_version=1.21.1-52.1.21 '-Pminecraft_range=[1.21,1.21.2)' '-Pforge_range=[51,53)' -Pforge_bus=6 -Pbundle_mixinextras -Pjava_version=21
 run forge 1.21.3-1.21.4 forge -Pcompat=mc1_21_2 -Pforge_version=1.21.4-54.1.22 '-Pminecraft_range=[1.21.3,1.21.5)' '-Pforge_range=[53,55)' -Pforge_bus=6 -Pbundle_mixinextras -Pjava_version=21
@@ -102,6 +103,9 @@ run forge 1.21.11-alone forge -Pcompat=mc1_21_11 -Pforge_version=1.21.11-61.2.5 
 if [ -n "${EDGES:-}" ]; then
 	run fabric 26.2-edge fabric26 -Pminecraft_version=26.2 -Pcompat=mc26_2 -Pfabric_api_version=0.161.0+26.2 -Pmodmenu_version=20.0.3 '-Pminecraft_range=>=26.2 <26.4' -Pminecraft_range_name=26.2-26.3
 	run neoforge 26.2-edge neoforge -Pminecraft_version=26.2 -Pcompat=mc26_2 -Pneo_version=26.2.0.93 '-Pminecraft_range=[26.2,26.4)'
+	run fabric 26.4-edge fabric26 -Pminecraft_version=26.4 -Pcompat=mc26_4 -Pfabric_api_version=0.169.4+26.4 -Pmodmenu_version=22.0.0-rc.3 '-Pminecraft_range=>=26.4 <26.5' -Pminecraft_range_name=26.4.x
+	run neoforge 26.4-edge neoforge -Pminecraft_version=26.4 -Pcompat=mc26_4 -Pneo_version=26.4.0.34-beta '-Pminecraft_range=[26.4,26.5)'
+	run forge 26.4-edge forge -Pcompat=mc26_4 -Pforge_version=26.4-67.0.8 '-Pminecraft_range=[26.4,26.5)' '-Pforge_range=[67,)'
 	# The Fabric API the 1.21-1.21.1 jar carries (it runs on 1.21 too): the mod uses events older ones do not have.
 	run fabric 1.21-edge fabric -Pminecraft_version=1.21 -Pcompat=mc1_21_0 -Pfabric_api_version=0.116.18+1.21.1 -Pmodmenu_version=11.0.5 '-Pminecraft_range=>=1.21 <1.21.2' -Pminecraft_range_name=1.21-1.21.1
 	run neoforge 1.21-edge neoforge -Pminecraft_version=1.21 -Pcompat=mc1_21_0 -Pneo_version=21.0.167 '-Pminecraft_range=[1.21,1.21.2)' -Pjava_version=21

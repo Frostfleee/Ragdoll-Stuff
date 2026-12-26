@@ -143,7 +143,7 @@ public final class RagdollStuff {
 	private static boolean keepsVanillaDeath(LivingEntity entity) {
 		String id = idOf(entity);
 		return id.equals("minecraft:ender_dragon") || id.equals("minecraft:wither") || id.equals("minecraft:armor_stand")
-				|| id.equals("minecraft:creaking");
+				|| id.equals("minecraft:creaking") || id.equals("minecraft:creaking_transient");
 	}
 
 	/** Whether any player who would see the body has the mod: without one, the body is not worth simulating. */
@@ -242,11 +242,12 @@ public final class RagdollStuff {
 			ServerRagdolls.continueFrom(ragdoll, limpKeys, pose);
 		}
 		// Thrown as Ragdoll Deaths throws its own bodies (its Hit Strength and Explosion Strength).
-		com.frostfleee.lib.server.Corpses.blow(ragdoll, com.frostfleee.lib.core.DeathSettings.get());
+		String blow = com.frostfleee.lib.server.Corpses.blow(ragdoll, source, com.frostfleee.lib.core.DeathSettings.get());
+		note("blow " + ragdoll.entityId + " " + blow);
 		note("dead " + ragdoll.entityId);
 		State state = state(ragdoll);
 		state.diedAt = limpAt != null ? limpAt : entity.position();
-		// Drops always ride the corpse (owner, 2026-12-01: no setting).
+		// Drops always ride the corpse (there is no setting for it).
 		catchDrops(ragdoll, state);
 		announce(ragdoll, state);
 	}
@@ -777,7 +778,7 @@ public final class RagdollStuff {
 			}
 			return;
 		}
-		if (config.ragdollKey && config.players && player.isAlive()) {
+		if (config.players && player.isAlive()) {
 			goLimp(player, null);
 		}
 	}
@@ -809,9 +810,13 @@ public final class RagdollStuff {
 		return null;
 	}
 
-	/** The rules for handling bodies that each modded client is told (see RagdollMessages.Rules). */
+	/** The rules that each modded client is told (see RagdollMessages.Rules). */
 	private static RagdollMessages.Rules rules() {
-		return new RagdollMessages.Rules(StuffConfig.get().carryOthersCorpses);
+		// The corpses follow the server's Ragdoll Deaths settings, and so do the arrows in them.
+		com.frostfleee.lib.core.RagdollConfig deaths = deathBodiesAvailable() && com.frostfleee.lib.core.DeathSettings.available()
+				? com.frostfleee.lib.core.DeathSettings.get() : null;
+		return new RagdollMessages.Rules(StuffConfig.get().carryOthersCorpses, deaths == null ? null : (Boolean) deaths.arrowSync,
+				deaths == null ? null : (Boolean) deaths.nailsBodies());
 	}
 
 	/** The rules each modded player was last told. */

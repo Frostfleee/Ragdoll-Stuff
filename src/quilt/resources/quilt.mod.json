@@ -39,7 +39,7 @@
 		"breaks": [
 			{
 				"id": "ragdolldeaths",
-				"versions": "<1.2.2"
+				"versions": "<1.2.4"
 			}
 		],
 		"jars": [

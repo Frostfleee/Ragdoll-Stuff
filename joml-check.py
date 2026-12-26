@@ -20,9 +20,18 @@ GRADLE = pathlib.Path.home() / ".gradle" / "caches"
 
 
 def oldest_game_version(label):
-    """The first game version a jar label covers: "26.2-26.3" -> 26.2, "26.1.x" -> 26.1, "1.21.5" -> 1.21.5."""
-    first = label.split("-")[0]
-    return first[:-2] if first.endswith(".x") else first
+    """The first game version a jar label covers: "1.20.x" -> 1.20, "26.x" -> 26.1."""
+    return "26.1" if label == "26.x" else label[:-2] if label.endswith(".x") else label.split("-")[0]
+
+
+def groups(folder, label):
+    """The classes by the oldest game version they run on: a merged jar has a package for each group (v1_21_2)."""
+    found = {}
+    for root, _, files in os.walk(folder):
+        m = re.search(r"[\\/]v(\d+(?:_\d+)+)(?:[\\/]|$)", root[len(folder):])
+        game = m.group(1).replace("_", ".") if m else oldest_game_version(label)
+        found.setdefault(game, []).extend(os.path.join(root, f) for f in files if f.endswith(".class"))
+    return {game: files for game, files in found.items() if files}
 
 
 # Game versions no build of this machine set up (Loom's cache only has the ones some jar was built against, and is
@@ -106,8 +115,7 @@ def unpack(jar, out):
                 unpack(nested, out)
 
 
-def calls(folder):
-    files = [os.path.join(r, f) for r, _, fs in os.walk(folder) for f in fs if f.endswith(".class")]
+def calls(files):
     found = set()
     for i in range(0, len(files), 150):
         out = subprocess.run(["javap", "-v", "-p"] + files[i:i + 150], capture_output=True, text=True, errors="replace").stdout
@@ -165,19 +173,19 @@ def main():
     jomls = {}
     for jar in sorted(builds.glob("*/" + version + "/*.jar")):
         label = jar.stem.split(" - ", 1)[1].split(" ", 1)[1]
-        game = oldest_game_version(label)
-        jv = joml_of(game)
-        path = joml_jar(jv, game) if jv else None
-        if not path:
-            problems.append(f"{jar.name}: no JOML found for Minecraft {game} (its version file or JOML jar is neither in the Gradle cache nor readable from Mojang)")
-            continue
-        joml = jomls.setdefault(path, Joml(path))
         tmp = tempfile.mkdtemp()
         try:
             unpack(str(jar), tmp)
-            for cls, name, desc in sorted(calls(tmp)):
-                if not joml.has(cls, name, desc):
-                    problems.append(f"{jar.name}: calls {cls.replace('/', '.')}.{name}{desc}, which JOML {jv} (Minecraft {game}) does not have")
+            for game, files in sorted(groups(tmp, label).items()):
+                jv = joml_of(game)
+                path = joml_jar(jv, game) if jv else None
+                if not path:
+                    problems.append(f"{jar.name}: no JOML found for Minecraft {game} (its version file or JOML jar is neither in the Gradle cache nor readable from Mojang)")
+                    continue
+                joml = jomls.setdefault(path, Joml(path))
+                for cls, name, desc in sorted(calls(files)):
+                    if not joml.has(cls, name, desc):
+                        problems.append(f"{jar.name}: calls {cls.replace('/', '.')}.{name}{desc}, which JOML {jv} (Minecraft {game}) does not have")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         checked += 1
@@ -186,7 +194,7 @@ def main():
     if checked == 0:
         print("PROBLEM: no jars found in", builds)
         return 1
-    print(f"JOML: {checked} jars checked against the oldest game version each is for, {len(problems)} problem(s)")
+    print(f"JOML: {checked} jars checked, each part against the oldest game version it is for, {len(problems)} problem(s)")
     return 1 if problems or checked == 0 else 0
 
 

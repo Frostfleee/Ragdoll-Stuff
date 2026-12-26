@@ -30,13 +30,12 @@ public final class StuffEntities {
 	public static EntityType<LivingEntity> make() {
 		if (PLAYER_CORPSE == null) {
 			// Sized as a player: lying, the pose makes it 0.6 high. Never summoned, never saved (PlayerCorpses keeps it).
-			PLAYER_CORPSE = GameApi.build(EntityType.Builder.<LivingEntity>of(StuffEntities::create, MobCategory.MISC)
+			PLAYER_CORPSE = GameApi.build(LaidOutEntity.eyes(EntityType.Builder.<LivingEntity>of(StuffEntities::create, MobCategory.MISC)
 					.sized(0.6F, 1.8F)
-					.eyeHeight(1.62F)
 					.clientTrackingRange(32)
 					.updateInterval(2)
 					.noSummon()
-					.noSave());
+					.noSave()));
 		}
 		return PLAYER_CORPSE;
 	}
@@ -51,7 +50,7 @@ public final class StuffEntities {
 		if (attributes == null) {
 			AttributeSupplier.Builder builder = AttributeSupplier.builder();
 			for (net.minecraft.world.entity.ai.attributes.Attribute attribute : net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE) {
-				builder.add(net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE.wrapAsHolder(attribute));
+				LaidOutEntity.give(builder, attribute);
 			}
 			attributes = builder.build();
 		}

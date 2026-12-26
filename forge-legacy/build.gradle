@@ -1,0 +1,142 @@
+plugins {
+	id 'java'
+	id 'net.neoforged.moddev.legacyforge' version '2.0.148'
+}
+
+// Minecraft 1.20 to 1.20.4 on Forge. Those games run on Forge's own names for methods and fields, so the jar's are changed
+// to them after compiling (reobfJar), and each mixin config gets a list of them (its refmap). Later versions: ../forge.
+// Run it with ./gradlew -p forge-legacy reobfJar from the project root.
+def src = rootDir.toPath().resolve('../src').normalize().toFile()
+def compat = project.compat
+def before121 = true
+def corpse = 'old'
+
+// Build outside OneDrive, whose sync locks files under build/ mid-build.
+layout.buildDirectory = file("${System.getenv('LOCALAPPDATA')}/ragdollstuff-build/forge-legacy-$compat")
+
+version = project.mod_version
+base {
+	archivesName = 'ragdoll-stuff-forge'
+}
+
+// Compiled with Java 21, for Java 17, which these versions run on.
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets {
+	main {
+		java {
+			srcDirs = ["$src/main/java", "$src/$compat/java", "$src/corpse_old/java", "$src/forge/java", "$src/forge_bus6/java", "$src/forge_${compat}_bus6/java"]
+		}
+		resources {
+			srcDirs = ["$src/main/resources", "$src/forge/resources"]
+		}
+	}
+}
+
+// This plugin's tool for setting the game up takes 1.20.1 for the last version on Forge's names: see merge/old-loaders.py.
+if (!project.forge_version.startsWith('1.20.1-')) {
+	def oldLoaders = "${System.getenv('LOCALAPPDATA')}/frostfleeelib-build/old-loaders"
+	def script = rootDir.toPath().resolve('..').resolve(System.getenv('LIBRARY_PROJECT') ?: '../Frostfleee Library Modules').resolve('merge/old-loaders.py').normalize()
+	providers.exec { commandLine 'python', script.toString(), oldLoaders, 'forge' }.result.get()
+	repositories {
+		exclusiveContent {
+			forRepository { maven { url = file(oldLoaders) } }
+			filter { includeVersionByRegex 'net\\.neoforged', 'neoform-runtime', '.*-forge' }
+		}
+	}
+	neoFormRuntime {
+		version = '2.0.31-forge'
+	}
+}
+
+legacyForge {
+	version = project.forge_version
+}
+
+mixin {
+	add sourceSets.main, 'ragdollstuff.refmap.json'
+	config 'ragdollstuff.mixins.json'
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+	compileOnly 'io.github.llamalad7:mixinextras-common:0.5.0'
+	annotationProcessor 'io.github.llamalad7:mixinextras-common:0.5.0'
+	// The library with the game's readable names, to compile against; the jar carries the one with Forge's.
+	compileOnly files(project.library_dev_jar)
+	// The game's own version from 1.20.2, which Forge's network code there needs (its TriConsumer).
+	if (!project.forge_version.startsWith('1.20.1-')) {
+		compileOnly 'org.apache.commons:commons-lang3:3.13.0'
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+	options.release = 17
+}
+
+// A mod's own resources are loaded as a resource pack, which needs a pack.mcmeta, with the format of Forge's own.
+def forgeMajor = (project.forge_version.split('-')[1].tokenize('.')[0]) as int
+def packFormat = '"pack_format": ' + (forgeMajor <= 47 ? 15 : forgeMajor == 48 ? 18 : 22)
+def packMeta = layout.buildDirectory.file('generated/packmeta/pack.mcmeta')
+def writePackMeta = tasks.register('writePackMeta') {
+	def text = '{\n  "pack": {\n    "description": "Ragdoll Stuff resources",\n    ' + packFormat + '\n  }\n}\n'
+	inputs.property 'text', text
+	outputs.file packMeta
+	doLast {
+		def file = packMeta.get().asFile
+		file.parentFile.mkdirs()
+		file.text = text
+	}
+}
+
+processResources {
+	def props = [version: project.mod_version, minecraftRange: project.minecraft_range, forgeRange: project.forge_range,
+			libraryVersion: project.library_version]
+	inputs.properties props
+	from(writePackMeta)
+	inputs.property 'filterRevision', 6
+	filesMatching('META-INF/mods.toml') {
+		expand props
+	}
+	filesMatching('ragdollstuff.mixins.json') {
+		filter { it.replace('"JAVA_25"', before121 ? '"JAVA_17"' : '"JAVA_21"') }
+		// Before 1.21.9 there is no mannequin: the corpse is this mod's own entity (src/corpse_old).
+		if (corpse == 'old') {
+			filter { it.contains('"MannequinAccess"') ? '' : it }
+		}
+	}
+}
+
+jar {
+	// The library goes inside the jar, the way Forge loads a library a mod brings: META-INF/jarjar and a list of them.
+	def libraryVersion = project.library_version
+	def metadata = layout.buildDirectory.file('jarjar/metadata.json')
+	from(file(project.library_jar)) {
+		into 'META-INF/jarjar'
+		rename { 'frostfleee-library-modules.jar' }
+	}
+	from(metadata) {
+		into 'META-INF/jarjar'
+	}
+	doFirst {
+		def file = metadata.get().asFile
+		file.parentFile.mkdirs()
+		file.text = """{
+  "jars": [
+    { "identifier": { "group": "com.frostfleee", "artifact": "frostfleee-library-modules" }, "version": { "range": "[${libraryVersion},)", "artifactVersion": "${libraryVersion}" }, "path": "META-INF/jarjar/frostfleee-library-modules.jar", "isObfuscated": false }
+  ]
+}
+"""
+	}
+	manifest {
+		attributes('MixinConfigs': 'ragdollstuff.mixins.json')
+	}
+	from("$src/../LICENSE") {
+		rename { "${it}_ragdollstuff" }
+	}
+}

@@ -52,7 +52,11 @@ public final class StuffSelfTest {
 	private static final int MODEL_PIXELS = 300;
 	/** The server tick the world started on, the last step taken, and the step the test area was ready on (or -1). */
 	private static int startServerTick = -1, done, ready = -1;
-	private static boolean opened, created;
+	/** The last step the server has done and this client has heard back from. */
+	private static volatile int answered;
+	/** For each corpse, the step it was first there at less its age then. Used on the server only. */
+	private static final java.util.Map<ServerRagdoll, Integer> BORN = new java.util.WeakHashMap<>();
+	private static boolean opened, created, confirmed;
 	private static final List<String> problems = new ArrayList<>();
 	private static StuffConfig original;
 	// what was seen
@@ -63,7 +67,7 @@ public final class StuffSelfTest {
 	private static final java.util.Map<String, Double> FURTHEST = new java.util.HashMap<>();
 	private static boolean deadBody, deadDrawn, deadFollows, deadFell, cowLimp, cowDrawnLimp, cowStood, cowAiBack, playerLimp, playerView,
 			playerStood, dropsRode, dropsLanded, carried, switchedOff, allOff;
-	/** Corpses follow only Ragdoll Deaths' settings (owner, 2026-12-01): one Ragdoll Stuff switched off, one Ragdoll Deaths left out. */
+	/** Corpses follow only Ragdoll Deaths' settings: one Ragdoll Stuff switched off, one Ragdoll Deaths left out. */
 	private static boolean pigCorpse, deathsExcluded;
 	private static int pigId = -1, excludedId = -1;
 	/** The widest joint gap on the drawn corpse and on the limp cow, as "0.012 at body-head (following the server)". */
@@ -91,6 +95,8 @@ public final class StuffSelfTest {
 	private static boolean deadSeesCorpse;
 	/** While-dead samples (of 5) in which the player was dead on this client, and in how many the corpse was not seen. */
 	private static int deadSamples, deadMisses;
+	/** The entity this client's player is drawn as (-1 for none), and how many frames had been drawn when it came. */
+	private static int ownBody = -1, ownBodyFrame;
 	/** Pixels of the loot screen's model box that are not black (the model drawn in it); -1 until read. */
 	private static volatile int lootModelPixels = -1;
 	/** Of the loot screen's empty chest slot, the share of its pixels (percent) unlike its plainest color: its outline; -1 until read. */
@@ -101,6 +107,19 @@ public final class StuffSelfTest {
 	private static boolean lootStandIn, lootScreen, lootTook, lootKeys, lootOk, lootLayers, lootPutBack, lootKilled;
 	// 1.0.1: a corpse goes and comes back with its owner, is saved with the world, Carry Others' Corpses, Fishable Corpses.
 	private static boolean awayOk, savedOk, carryOk, fishCaught, fishOk;
+	private static int nailId = -1;
+	private static boolean arrowRulesTold;
+	/** How far a player walking into the nailed corpse pushed what hangs from it, and where its parts were before. */
+	private static double[] hung;
+	/** How far the player carried along what hangs from the nail, starting from a corpse hanging still: the part that went furthest. */
+	private static double hungPushed, hungGap, hungFeet;
+	private static int hungWaited, hungTick, hungLifetime;
+	/** The server's tick the rod was cast at, then the one it was reeled in at. */
+	private static int fishTick;
+	/** Where the server had the player at each step of that walk, for the log. */
+	private static String hungWay = "";
+	private static Vec3 hungFrom;
+	private static String nailReport = "not checked";
 	private static String awayReport = "not checked", savedReport = "not checked", carryReport = "not checked", fishReport = "not checked";
 	private static int awayTicks, fishId = -1;
 	/** Ticks the step now waiting has waited, for its own limit (waited counts every step's). */
@@ -152,6 +171,11 @@ public final class StuffSelfTest {
 	}
 
 	/** What a corpse holds, for the checks: "holds N stacks, A apples", or "none". */
+	/** The item's id, such as minecraft:stick: before 1.21 an item's own text leaves the minecraft: out. */
+	private static String itemId(net.minecraft.world.item.ItemStack stack) {
+		return String.valueOf(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()));
+	}
+
 	/** Whether the corpse's last part is still on its own, some blocks from the torso, as it was put. */
 	private static String inTwoPieces(MinecraftServer server, PlayerCorpses.Corpse corpse) {
 		ServerRagdoll body = corpse == null ? null : body(server, corpse.bodyId());
@@ -214,7 +238,45 @@ public final class StuffSelfTest {
 	private static double zombieStartY, carryStartX, carryStartZ;
 	private static Vec3 carryTarget;
 
+	private static boolean settingsChecked;
+	private static com.frostfleee.lib.client.RagdollSettings settings;
+	private static boolean titleReached;
+	/** RAGDOLL_SETTINGS_PICTURE=n,n.p: a screenshot of these sections of the settings screen (at page p), after its check. */
+	private static final String[] PICTURES = System.getenv("RAGDOLL_SETTINGS_PICTURE") == null ? new String[0] : System.getenv("RAGDOLL_SETTINGS_PICTURE").split(",");
+
 	private StuffSelfTest() {
+	}
+
+	/** The settings screen, with this mod's sections and Ragdoll Deaths' when it is installed; closed without saving. It pauses the game, so it comes before the steps. */
+	private static void checkSettings(int tick) {
+		if (tick == 40) {
+			settings = new com.frostfleee.lib.client.RagdollSettings(null);
+			Compat.setScreen(settings);
+		} else if (tick == 60) {
+			String wrong = Compat.screen() == settings ? settings.wrong(RagdollStuff.deathBodiesAvailable() ? 13 : 3) : " it did not stay open";
+			log("settings screen answers clicks and keys: " + (wrong.isEmpty() ? "yes" : "NO," + wrong));
+			if (!wrong.isEmpty()) {
+				problems.add("settings screen:" + wrong);
+			}
+			Compat.setScreen(null);
+			settingsChecked = PICTURES.length == 0;
+		} else if (tick >= 80) {
+			int picture = (tick - 80) / 20;
+			if (tick % 20 == 0) {
+				if (picture == PICTURES.length) {
+					com.frostfleee.lib.client.RagdollSettings.openAt(1, -1);
+					Compat.setScreen(null);
+					settingsChecked = true;
+				} else {
+					String[] place = PICTURES[picture].trim().split("\\.");
+					com.frostfleee.lib.client.RagdollSettings.openAt(Integer.parseInt(place[0]), place.length > 1 ? Integer.parseInt(place[1]) : 0);
+					Compat.setScreen(new com.frostfleee.lib.client.RagdollSettings(null));
+				}
+			} else if (tick % 20 == 15) {
+				com.frostfleee.lib.client.RagdollSettings.picture();
+				log("settings screen picture taken of section " + PICTURES[picture]);
+			}
+		}
 	}
 
 	public static void tick(Minecraft minecraft) {
@@ -222,15 +284,34 @@ public final class StuffSelfTest {
 			return;
 		}
 		ticks++;
+		// The frame this client's player got the body they are drawn as.
+		int drawnAs = minecraft.player == null ? -1 : RemoteRagdolls.drawnAs(minecraft.player.getId());
+		if (drawnAs != ownBody && (drawnAs < 0 || minecraft.level.getEntity(drawnAs) != null)) {
+			ownBody = drawnAs;
+			ownBodyFrame = com.frostfleee.lib.client.BodyHud.frames;
+		}
 		minecraft.options.pauseOnLostFocus = false;
 		if (minecraft.level == null || minecraft.player == null) {
-			if (!opened && (Compat.screen() instanceof TitleScreen || ticks > 600 && !(Compat.screen() instanceof CreateWorldScreen))) {
+			if (!opened && (titleReached || Compat.screen() instanceof TitleScreen || ticks > 600 && !(Compat.screen() instanceof CreateWorldScreen))) {
+				titleReached = true;
+				if (!com.frostfleee.lib.client.RagdollSettings.checkedAtTitle()) {
+					return;
+				}
+				log("settings screen without a world: " + (com.frostfleee.lib.client.RagdollSettings.wrongAtTitle.isEmpty() ? "fine" : "WRONG," + com.frostfleee.lib.client.RagdollSettings.wrongAtTitle));
+				if (!com.frostfleee.lib.client.RagdollSettings.wrongAtTitle.isEmpty()) {
+					problems.add("settings screen without a world:" + com.frostfleee.lib.client.RagdollSettings.wrongAtTitle);
+				}
 				opened = true;
 				log("title screen reached; creating a world");
 				Compat.openCreateWorld(minecraft);
 			} else if (!created && Compat.screen() instanceof CreateWorldScreen screen && ++createScreenTicks > 20) {
 				created = true;
 				((CreateWorldScreenAccessor) screen).frostfleeelib$create();
+			} else if (created && !confirmed && Compat.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen screen) {
+				// The game's question about experimental settings, which NeoForge's own data brings up on 1.20.5
+				confirmed = true;
+				log("the game asks before creating the world: " + screen.getTitle().getString());
+				proceed(screen);
 			}
 			if (ticks > 20 * 600) {
 				log("FAILED: no world after 10 minutes");
@@ -247,17 +328,33 @@ public final class StuffSelfTest {
 			original = StuffConfig.get().copy();
 			log("in world");
 		}
+		if (!settingsChecked) {
+			checkSettings(ticks - start);
+			return;
+		}
 		watch(minecraft);
 		// The steps follow the server's own ticks, one step a client tick at most: on a busy machine the server can fall
-		// behind the client, and a check must not run before the server has done what it checks.
+		// behind the client, and a check must not run before the server has done what it checks. Each waits until the server
+		// has done the step before and this client has handled what it was sent: after a stall the game runs up to ten client
+		// ticks in one frame, and hears nothing between them.
 		if (startServerTick < 0) {
 			startServerTick = server.getTickCount();
 		}
 		int now = server.getTickCount() - startServerTick;
-		if (done >= now) {
+		// Steps missed in a stall are not made up for beyond two, so that the ones after it keep their spacing.
+		if (now > done + 2) {
+			startServerTick = server.getTickCount() - done - 2;
+			now = done + 2;
+		}
+		if (done >= now || answered < done) {
 			return;
 		}
 		done++;
+		int asked = done;
+		server.execute(() -> {
+			ageBySteps(server, asked);
+			minecraft.execute(() -> answered = asked);
+		});
 		if (ready < 0) {
 			prepare(server, done);
 			if (ready < 0 && done > 600) {
@@ -319,7 +416,7 @@ public final class StuffSelfTest {
 		});
 	}
 
-	/** Whether the server's copy of a player is swinging its arm (a method on 26.3, a field before). */
+	/** Whether the server's copy of a player is swinging its arm (a method on 26.3, a field before, under Forge's own name on Forge up to 1.20.4). */
 	private static boolean swinging(LivingEntity player) {
 		if (player == null) {
 			return false;
@@ -327,11 +424,14 @@ public final class StuffSelfTest {
 		try {
 			return (boolean) LivingEntity.class.getMethod("isSwinging").invoke(player);
 		} catch (ReflectiveOperationException | RuntimeException e) {
-			try {
-				return LivingEntity.class.getField("swinging").getBoolean(player);
-			} catch (ReflectiveOperationException | RuntimeException f) {
-				return false;
+			for (String name : new String[] {"swinging", "f_20911_"}) {
+				try {
+					return LivingEntity.class.getField(name).getBoolean(player);
+				} catch (ReflectiveOperationException | RuntimeException f) {
+					// The other name.
+				}
 			}
+			return false;
 		}
 	}
 
@@ -417,6 +517,12 @@ public final class StuffSelfTest {
 			}
 		}
 		switch (t) {
+			// Ragdoll Deaths' settings as they come: a run stopped halfway leaves the ones it was trying in the file.
+			case 38 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					com.frostfleee.lib.client.ConfigStore.save(new com.frostfleee.lib.core.RagdollConfig());
+				}
+			}
 			// 1. A dead zombie, dropped from a little height so its body has to fall.
 			case 40 -> run(server, "summon minecraft:zombie 0 204 4 {NoAI:1b," + uuidOf("rs_dead") + "}");
 			case 45 -> {
@@ -532,7 +638,7 @@ public final class StuffSelfTest {
 				}
 			}
 			// 4. A dead mob's drops ride its body and land where it lies.
-			case 410 -> run(server, "gamerule doMobLoot true", "summon minecraft:zombie 3 203 4 {NoAI:1b," + uuidOf("rs_drops") + ",HandItems:[{id:\"minecraft:iron_sword\",count:1}],HandDropChances:[2.0f],equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}},drop_chances:{mainhand:2.0f}}");
+			case 410 -> run(server, "gamerule doMobLoot true", "summon minecraft:zombie 3 203 4 {NoAI:1b," + uuidOf("rs_drops") + ",HandItems:[{id:\"minecraft:iron_sword\",count:1,Count:1b}],HandDropChances:[2.0f],equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}},drop_chances:{mainhand:2.0f}}");
 			case 415 -> {
 				dropZombieId = id(server, "rs_drops");
 				run(server, "kill " + uuidText("rs_drops"));
@@ -740,7 +846,7 @@ public final class StuffSelfTest {
 						switch (entry.getKey()) {
 							// Thrown, lifted or pushed at some moment: a body lifted straight up lands back where it lay.
 							case "rs_blast" -> blastThrew = FURTHEST.getOrDefault("rs_blast", 0.0) > 0.5;
-							case "rs_wind" -> windThrew = FURTHEST.getOrDefault("rs_wind", 0.0) > 0.5;
+							case "rs_wind" -> windThrew = FURTHEST.getOrDefault("rs_wind", 0.0) > 0.5 || !com.frostfleee.lib.client.SelfTest.inGame("minecraft:wind_charge");
 							case "rs_piston" -> {
 								// The part pushed the furthest along the push (south, +Z): the piston moves the parts it reaches.
 								double most = FURTHEST.getOrDefault("rs_piston part", 0.0);
@@ -779,10 +885,13 @@ public final class StuffSelfTest {
 				reachId = id(server, "rs_reach");
 				run(server, "kill " + uuidText("rs_reach"));
 			}
-			case 815 -> run(server, "attribute @p minecraft:entity_interaction_range base set 12", "attribute @p minecraft:player.entity_interaction_range base set 12");
+			case 815 -> {
+				com.frostfleee.lib.world.TestReach.blocks = 12.0;
+				run(server, "attribute @p minecraft:entity_interaction_range base set 12", "attribute @p minecraft:player.entity_interaction_range base set 12");
+			}
 			case 825 -> {
 				log("the body to reach: " + reachId + " at " + (RemoteRagdolls.of(reachId) == null ? "none" : RemoteRagdolls.of(reachId).torso()) + ", eye "
-						+ minecraft.player.getEyePosition() + ", look " + minecraft.player.getLookAngle() + ", reach " + minecraft.player.entityInteractionRange());
+						+ minecraft.player.getEyePosition() + ", look " + minecraft.player.getLookAngle() + ", reach " + com.frostfleee.lib.world.WorldCompat.reach(minecraft.player));
 				reachAimed = reachId >= 0 && com.frostfleee.lib.client.BodyHandling.target() == reachId;
 				((com.frostfleee.lib.mixin.MinecraftInputInvoker) minecraft).frostfleeelib$startAttack();
 				sentAt = server.getTickCount();
@@ -857,6 +966,7 @@ public final class StuffSelfTest {
 				});
 				reachLetGo = reachHeld && after != null && after[0] == 1 && !com.frostfleee.lib.client.BodyHandling.holds(reachId);
 				reachPushed = after != null && after[1] > 0.3;
+				com.frostfleee.lib.world.TestReach.blocks = 0.0;
 				run(server, "attribute @p minecraft:entity_interaction_range base set 3", "attribute @p minecraft:player.entity_interaction_range base set 3", "tp @p 0 201 0 0 0");
 				if (deathsBeforeReach != null) {
 					com.frostfleee.lib.client.ConfigStore.save(deathsBeforeReach);
@@ -1037,10 +1147,10 @@ public final class StuffSelfTest {
 					var head = com.frostfleee.lib.client.RagdollTracker.INSTANCE.bodyHead(minecraft.player, 1.0F);
 					boolean drawn = corpse instanceof LivingEntity living && com.frostfleee.lib.client.RagdollTracker.INSTANCE.drawsBody(living);
 					// Each sample once this client knows the player died (the death reaches it a tick or two after the server's),
-					// and not while the corpse came only this tick: it arrives as the tick starts and is sampled as it ends, with
-					// no frame between to draw it (one that is late or missing still counts).
-					boolean arrivedThisTick = corpse != null && corpse.tickCount < 2;
-					if (minecraft.player.isDeadOrDying() && !arrivedThisTick) {
+					// and once a frame was drawn since the corpse came: a busy computer runs several ticks between two frames
+					// (one that is late or missing still counts).
+					boolean noFrameYet = corpse != null && ownBody == body && com.frostfleee.lib.client.BodyHud.frames == ownBodyFrame;
+					if (minecraft.player.isDeadOrDying() && !noFrameYet) {
 						deadSamples++;
 						if (!drawn || head == null) {
 							deadMisses++;
@@ -1048,7 +1158,7 @@ public final class StuffSelfTest {
 					}
 					deadSeesCorpse = deadSamples >= 4 && deadMisses == 0;
 					log("dead, step " + t + ": player dead " + minecraft.player.isDeadOrDying() + ", drawn as " + body + " = " + (corpse == null ? "nothing" : corpse.getClass().getSimpleName() + " " + corpse.getType().toShortString())
-							+ (corpse == null ? "" : " (on this client " + corpse.tickCount + " ticks)") + ", its body drawn " + drawn + ", death camera head " + head
+							+ (corpse == null ? "" : " (on this client " + corpse.tickCount + " ticks, " + (com.frostfleee.lib.client.BodyHud.frames - ownBodyFrame) + " frames)") + ", its body drawn " + drawn + ", death camera head " + head
 							+ ", " + CorpseClient.describe() + ", on the server: " + onServer(server, () -> {
 								java.util.UUID me = minecraft.player.getUUID();
 								var player = server.getPlayerList().getPlayer(me);
@@ -1072,13 +1182,13 @@ public final class StuffSelfTest {
 						for (com.frostfleee.ragdollstuff.PlayerCorpses.Corpse corpse : com.frostfleee.ragdollstuff.PlayerCorpses.all()) {
 							if (corpse.owner.equals(me)) {
 								var items = corpse.items;
-								String slots = items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.HEAD).getItem() + " " + items.getItem(3).getItem() + " "
-										+ items.getItem(13).getItem() + "x" + items.getItem(13).getCount() + " " + items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.OFFHAND).getItem();
+								String slots = itemId(items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.HEAD)) + " " + itemId(items.getItem(3)) + " "
+										+ itemId(items.getItem(13)) + "x" + items.getItem(13).getCount() + " " + itemId(items.getItem(com.frostfleee.ragdollstuff.PlayerCorpses.OFFHAND));
 								int dropped = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(-12, 195, -12, 12, 215, 12)).size();
 								var m = corpse.mannequin();
 								var dead = server.getPlayerList().getPlayer(me);
-								String worn = m == null ? "no mannequin" : m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getItem() + " "
-										+ m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND).getItem() + " " + m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND).getItem();
+								String worn = m == null ? "no mannequin" : itemId(m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD)) + " "
+										+ itemId(m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND)) + " " + itemId(m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND));
 								boolean layers = m != null && dead != null;
 								for (var part : net.minecraft.world.entity.player.PlayerModelPart.values()) {
 									layers &= m != null && dead != null && m.isModelPartShown(part) == dead.isModelPartShown(part);
@@ -1376,7 +1486,7 @@ public final class StuffSelfTest {
 								layers &= m.isModelPartShown(part) == player.isModelPartShown(part);
 							}
 							lootUuid = m.getStringUUID();
-							return corpse.name + " with the player's layers " + layers + ", wearing " + m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getItem();
+							return corpse.name + " with the player's layers " + layers + ", wearing " + itemId(m.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD));
 						});
 						String myName = minecraft.player.getName().getString();
 						savedOk = savedReport.equals("file saved, read back 1") && back.startsWith(CORPSE_HOLDS)
@@ -1428,7 +1538,12 @@ public final class StuffSelfTest {
 									.append(String.format(java.util.Locale.ROOT, "@%.1f,%.1f,%.1f", item.getX(), item.getY(), item.getZ()));
 						}
 						var player = server.getPlayerList().getPlayer(me);
-						return gone + " " + items.size() + " [" + what.toString().trim() + "] player has " + (player == null ? "?" : player.getInventory().countItem(net.minecraft.world.item.Items.APPLE) + " apples, " + player.getInventory().countItem(net.minecraft.world.item.Items.STICK) + " sticks, " + player.getInventory().countItem(net.minecraft.world.item.Items.IRON_HELMET) + " helmets, " + player.getInventory().countItem(net.minecraft.world.item.Items.SHIELD) + " shields");
+						// The player stands by, and picks up what lay there long enough while the machine stalled.
+						int stacks = items.size();
+						for (var kind : new net.minecraft.world.item.Item[] {net.minecraft.world.item.Items.APPLE, net.minecraft.world.item.Items.STICK, net.minecraft.world.item.Items.IRON_HELMET, net.minecraft.world.item.Items.SHIELD}) {
+							stacks += player != null && player.getInventory().countItem(kind) > 0 ? 1 : 0;
+						}
+						return gone + " " + stacks + " [" + what.toString().trim() + "] player has " + (player == null ? "?" : player.getInventory().countItem(net.minecraft.world.item.Items.APPLE) + " apples, " + player.getInventory().countItem(net.minecraft.world.item.Items.STICK) + " sticks, " + player.getInventory().countItem(net.minecraft.world.item.Items.IRON_HELMET) + " helmets, " + player.getInventory().countItem(net.minecraft.world.item.Items.SHIELD) + " shields");
 					});
 					lootKilled = after.startsWith("true 4 ");
 					// The keys' defaults are R and E on every game version (26.3 numbers keys anew; once they came out as Up and F12).
@@ -1453,8 +1568,54 @@ public final class StuffSelfTest {
 				}
 			}
 			// Once it lies still: a hook comes down on it, as if cast.
+			// 13. The arrow settings are the server's: with Arrow Sync off in its Ragdoll Deaths file and on here, this client is told.
+			case 1070 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					com.frostfleee.lib.core.RagdollConfig serverSide = com.frostfleee.lib.client.ConfigStore.get().copy();
+					serverSide.arrowSync = false;
+					com.frostfleee.lib.core.DeathSettings.follow(() -> serverSide);
+				}
+			}
+			case 1105 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					com.frostfleee.lib.core.RagdollConfig own = com.frostfleee.lib.client.ConfigStore.get();
+					arrowRulesTold = own.arrowSync && !com.frostfleee.lib.core.ArrowRules.sync(own) && !com.frostfleee.lib.core.ArrowRules.nails(own);
+					com.frostfleee.lib.core.DeathSettings.follow(com.frostfleee.lib.client.ConfigStore::get);
+				}
+			}
+			// A husk shot in front of a wall hangs nailed to it on the server, for every player.
+			case 1119 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					// It stays as long as it takes to hang still, which is about as long as bodies last by default.
+					hungLifetime = com.frostfleee.lib.client.ConfigStore.get().bodyLifetimeTicks;
+					hungKept(12000);
+					run(server, "fill -11 201 -8 -8 206 -8 minecraft:stone", "summon minecraft:husk -9.5 202.2 -8.9 {NoAI:1b,Rotation:[180f,0f]," + uuidOf("rs_nail") + "}");
+				}
+			}
+			case 1123 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					nailId = id(server, "rs_nail");
+					run(server, "summon minecraft:arrow -9.5 203.5 -11.5 {Motion:[0.0d,0.0d,3.0d],NoGravity:1b,crit:1b,damage:30.0d}");
+				}
+			}
+			case 1139 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					nailReport = onServer(server, () -> {
+						ServerRagdoll body = body(server, nailId);
+						if (body == null) {
+							return "no body";
+						}
+						if (body.pin == null || !body.pin.holds()) {
+							return "not nailed";
+						}
+						double gap = body.pin.gap(body.bodies);
+						return gap < 0.05 ? "nailed" : String.format(java.util.Locale.ROOT, "%.2f blocks off its place", gap);
+					});
+				}
+			}
 			case 1110 -> {
 				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					fishTick = server.getTickCount();
 					java.util.UUID me = minecraft.player.getUUID();
 					fishReport = onServer(server, () -> {
 						var player = server.getPlayerList().getPlayer(me);
@@ -1484,7 +1645,11 @@ public final class StuffSelfTest {
 				}
 			}
 			case 1118 -> {
-				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && server.getTickCount() - fishTick < 8) {
+					// The hook takes a few of the server's own ticks to fall: the steps can run ahead of a server that is behind.
+					waited++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					fishTick = server.getTickCount();
 					java.util.UUID me = minecraft.player.getUUID();
 					fishReport += onServer(server, () -> {
 						var player = server.getPlayerList().getPlayer(me);
@@ -1504,7 +1669,10 @@ public final class StuffSelfTest {
 				}
 			}
 			case 1140 -> {
-				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+				if (com.frostfleee.lib.client.ConfigStore.enabled() && server.getTickCount() - fishTick < 20) {
+					// As the corpse does to get here: the steps can run ahead of a server that is behind.
+					waited++;
+				} else if (com.frostfleee.lib.client.ConfigStore.enabled()) {
 					java.util.UUID me = minecraft.player.getUUID();
 					double after = onServer(server, () -> {
 						var player = server.getPlayerList().getPlayer(me);
@@ -1515,6 +1683,58 @@ public final class StuffSelfTest {
 					fishReport += String.format(java.util.Locale.ROOT, ", then %.2f blocks away", after);
 					log("fishable corpses: " + fishReport);
 					run(server, "item replace entity @p weapon.mainhand with minecraft:air");
+				}
+			}
+			// The player walks into the corpse hanging there, its feet off the ground: what hangs from the nail swings along.
+			case 1141 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					// Once it hangs still: how far a part is carried depends on where it is in its swing.
+					double swinging = onServer(server, () -> {
+						ServerRagdoll body = body(server, nailId);
+						return body == null ? 9.0 : java.util.Arrays.stream(body.bodies).mapToDouble(b -> Math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)).max().orElse(0.0);
+					});
+					if (swinging > 0.1 && hungWaited < 200) {
+						hungWaited++;
+						waited++;
+					} else {
+						log(String.format(java.util.Locale.ROOT, "the nailed corpse hangs still after %d more ticks, at %.2f blocks a second", hungWaited, swinging));
+						hungFrom = minecraft.player.position();
+						hungTick = server.getTickCount();
+						run(server, "tp @p -10.3 201 -8.55 -90 0");
+					}
+				}
+			}
+			case 1142, 1143, 1144, 1145, 1146, 1147, 1148 -> {
+				if (com.frostfleee.lib.client.ConfigStore.enabled()) {
+					onServer(server, () -> {
+						ServerRagdoll body = body(server, nailId);
+						if (body == null || body.pin == null) {
+							return 0;
+						}
+						if (hung == null) {
+							hung = java.util.Arrays.stream(body.bodies).mapToDouble(b -> b.x).toArray();
+							hungFeet = java.util.Arrays.stream(body.bodies).mapToDouble(b -> b.y - b.hy).min().orElse(0.0);
+						}
+						for (int i = 0; i < hung.length; i++) {
+							if (i != body.pin.part) {
+								hungPushed = Math.max(hungPushed, body.bodies[i].x - hung[i]);
+							}
+						}
+						hungGap = Math.max(hungGap, body.pin.gap(body.bodies));
+						hungWay += String.format(java.util.Locale.ROOT, " %d: %.2f%s", server.getTickCount() - hungTick, server.getPlayerList().getPlayers().get(0).getX(), body.asleep() ? " asleep" : "");
+						return 0;
+					});
+					Vec3 speed = minecraft.player.getDeltaMovement();
+					minecraft.player.setDeltaMovement(0.21, speed.y, 0.0);
+					if (t == 1148 && server.getTickCount() - hungTick < 10) {
+						// The server is still to run what the player walked.
+						waited++;
+					} else if (t == 1148) {
+						log(String.format(java.util.Locale.ROOT, "a player walked into the corpse hanging %.2f blocks off the ground, to x %.2f: carried what hangs %.2f blocks, the nailed part %.3f; the player on the server, by tick:%s",
+								hungFeet - 201.0, minecraft.player.getX(), hungPushed, hungGap, hungWay));
+						hungKept(hungLifetime);
+						run(server, String.format(java.util.Locale.ROOT, "tp @p %.3f %.3f %.3f", hungFrom.x, hungFrom.y, hungFrom.z));
+					}
 				}
 			}
 			// Corpses that came apart, handled piece by piece: this step comes again until that is through.
@@ -1535,7 +1755,7 @@ public final class StuffSelfTest {
 				// The corpse's parts meet at their joints as drawn (no gap at the waist).
 				boolean deadTogether = deadRest != null && gapOf(deadRest) < MAX_JOINT_GAP;
 				boolean knees = kneesOnServer && kneesTogether && skeletonApart && mismatchWhole && mismatchTogether && cutOnServer && cutHeard && StuffPiecesTest.passed();
-				boolean deathChecks = deaths ? lootOk && fishOk && deadBody && deadDrawn && deadFollows && deadFell && deadTogether && knees && dropsRode && dropsLanded && carried && environment && interactions : !deadBody;
+				boolean deathChecks = deaths ? arrowRulesTold && nailReport.equals("nailed") && hungFeet > 201.2 && hungPushed > 0.2 && hungGap < 0.05 && lootOk && fishOk && deadBody && deadDrawn && deadFollows && deadFell && deadTogether && knees && dropsRode && dropsLanded && carried && environment && interactions : !deadBody;
 				boolean limpChecks = limpBlood && limpPreview && StuffClient.snapBacks == 0;
 				boolean pass = problems.isEmpty() && deathChecks && limpChecks && cowLimp && cowDrawnLimp && cowStood && cowAiBack
 						&& playerLimp && playerView && playerStood && playerShape && viewSteady && switchedOff && allOff && pigCorpse && deathsExcluded;
@@ -1551,7 +1771,7 @@ public final class StuffSelfTest {
 						+ String.format(java.util.Locale.ROOT, " (camera %.2f to %.2f blocks away)", leastZoom, mostZoom) + (viewSteady ? "" : ")") + ", drops rode " + dropsRode + " landed " + dropsLanded
 						+ ", carried " + carried + (deaths ? ", interactions " + interactions + " (from far " + reachAimed + "/" + reachHeld + ", guide " + reachGuide + ", wheel "
 								+ reachScrolled + ", pushed while held " + reachLetGo + "/" + reachPushed + ", swing " + reachSwung + ")" : "") + ", mob switched off " + switchedOff + ", all mobs off " + allOff + ", corpses by Ragdoll Deaths' settings " + pigCorpse + "/" + deathsExcluded + ", blast " + blastThrew + " wind charge " + windThrew
-						+ " piston " + pistonPushed + " bubble column " + bubbleLifted + " elytra wings " + wingsOnServer + ", messages heard " + RemoteRagdolls.starts
+						+ " piston " + pistonPushed + " bubble column " + bubbleLifted + " elytra wings " + wingsOnServer + (deaths ? ", server's arrow settings " + (arrowRulesTold ? "followed" : "NOT followed") + ", corpse shot by a wall " + nailReport + String.format(java.util.Locale.ROOT, ", a player pushed it hanging %.2f", hungPushed) : "") + ", messages heard " + RemoteRagdolls.starts
 						+ " starts " + RemoteRagdolls.poses + " poses " + RemoteRagdolls.ends + " ends");
 				minecraft.stop();
 			}
@@ -1690,6 +1910,28 @@ public final class StuffSelfTest {
 		}
 	}
 
+	/**
+	 * Corpses last 100 server ticks unless set otherwise, and on a machine that stalls the steps take more of them: a corpse
+	 * went away in the middle of the scene it was for. So none is older than the steps since it was made. While its pieces are
+	 * held one by one none passes half of the longest lifetime there is: that scene takes nearly all of it.
+	 */
+	private static void ageBySteps(MinecraftServer server, int step) {
+		for (ServerLevel level : server.getAllLevels()) {
+			for (ServerRagdoll ragdoll : ServerRagdolls.in(level)) {
+				if (!ragdoll.living && !ragdoll.ended) {
+					int most = step - BORN.computeIfAbsent(ragdoll, r -> step - r.age) + 2;
+					ragdoll.age = Math.min(ragdoll.age, StuffPiecesTest.holding() ? Math.min(most, com.frostfleee.lib.core.RagdollConfig.MAX_BODY_LIFETIME_TICKS / 2) : most);
+				}
+			}
+		}
+	}
+
+	private static void hungKept(int ticks) {
+		com.frostfleee.lib.core.RagdollConfig config = com.frostfleee.lib.client.ConfigStore.get().copy();
+		config.bodyLifetimeTicks = ticks;
+		com.frostfleee.lib.client.ConfigStore.save(config);
+	}
+
 	static ServerRagdoll body(MinecraftServer server, int entityId) {
 		for (ServerLevel level : server.getAllLevels()) {
 			for (ServerRagdoll ragdoll : ServerRagdolls.in(level)) {
@@ -1704,7 +1946,7 @@ public final class StuffSelfTest {
 	private static ItemEntity sword(MinecraftServer server) {
 		List<ItemEntity> items = server.overworld().getEntitiesOfClass(ItemEntity.class, new AABB(-20, 150, -20, 20, 230, 20),
 				item -> item.getItem().getItem() == net.minecraft.world.item.Items.IRON_SWORD);
-		return items.isEmpty() ? null : items.getFirst();
+		return items.isEmpty() ? null : items.get(0);
 	}
 
 	static int id(MinecraftServer server, String name) {
@@ -1749,6 +1991,22 @@ public final class StuffSelfTest {
 				server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
 			}
 		});
+	}
+
+	/** Answers yes. The answer's field is found by its type: its name differs between the loaders. */
+	private static void proceed(net.minecraft.client.gui.screens.ConfirmScreen screen) {
+		try {
+			for (java.lang.reflect.Field field : net.minecraft.client.gui.screens.ConfirmScreen.class.getDeclaredFields()) {
+				if (field.getType() == it.unimi.dsi.fastutil.booleans.BooleanConsumer.class) {
+					field.setAccessible(true);
+					((it.unimi.dsi.fastutil.booleans.BooleanConsumer) field.get(screen)).accept(true);
+					return;
+				}
+			}
+			log("FAILED: the question has no answer to give");
+		} catch (ReflectiveOperationException e) {
+			log("FAILED: could not answer the question: " + e);
+		}
 	}
 
 	static void log(String message) {

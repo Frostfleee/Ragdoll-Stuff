@@ -23,7 +23,8 @@ import net.minecraft.world.phys.Vec3;
  * piece leaves a puff of its own.
  */
 final class StuffPiecesTest {
-	private static final String[] KINDS = {"zombie", "skeleton", "blaze", "breeze"};
+	private static final String[] KINDS = com.frostfleee.lib.client.SelfTest.inGame("minecraft:breeze")
+			? new String[] {"zombie", "skeleton", "blaze", "breeze"} : new String[] {"zombie", "skeleton", "blaze"};
 	private static final int MOST_TICKS = 3000, MOST_WAIT = 100;
 	private static final double Y = 240.0;
 
@@ -32,7 +33,7 @@ final class StuffPiecesTest {
 	private static boolean done;
 
 	private static int ticks, stage, inStage, at, held;
-	private static final int[] ids = {-1, -1, -1, -1};
+	private static final int[] ids = java.util.stream.IntStream.generate(() -> -1).limit(KINDS.length).toArray();
 	private static final List<int[]> todo = new ArrayList<>();
 	private static final int[] pieceCount = new int[KINDS.length];
 	private static double[] hover;
@@ -55,6 +56,11 @@ final class StuffPiecesTest {
 	private static void fail(String what) {
 		wrong.add(what);
 		StuffSelfTest.log("pieces: WRONG: " + what);
+	}
+
+	/** From the kill until the last piece is let go. */
+	static boolean holding() {
+		return !done && stage >= 2 && stage <= 6;
 	}
 
 	private static void next(int to) {
@@ -127,6 +133,10 @@ final class StuffPiecesTest {
 					if (!wrong.isEmpty()) {
 						return finish(minecraft, server);
 					}
+					// Each of these leaves a puff, also one that vanishes before the others: a torso may land in a lake of lava.
+					for (int i = 0; i < ids.length; i++) {
+						pieceCount[i] = count(pieces(server, ids[i]));
+					}
 					layOut(server);
 					next(3);
 				}
@@ -182,8 +192,12 @@ final class StuffPiecesTest {
 			}
 			case 5 -> {
 				int id = ids[todo.get(at)[0]], piece = todo.get(at)[1];
-				hover[1] += 0.1;
-				if (inStage >= 16 && BodyHandling.outlinedForTest(id) != null || inStage > MOST_WAIT) {
+				if (inStage <= 16) {
+					hover[1] += 0.1;
+				}
+				// Until the server, which may be behind, has carried it up.
+				double[][] carried = places(server, id);
+				if (inStage >= 16 && carried != null && distance(carried[piece], before[piece]) >= 0.5 && BodyHandling.outlinedForTest(id) != null || inStage > MOST_WAIT) {
 					int[] joined = pieces(server, id);
 					outlined(id, joined, piece, "held");
 					java.util.UUID me = minecraft.player.getUUID();
@@ -234,10 +248,6 @@ final class StuffPiecesTest {
 					if (at < todo.size()) {
 						next(4);
 					} else {
-						for (int i = 0; i < ids.length; i++) {
-							int[] there = pieces(server, ids[i]);
-							pieceCount[i] = there == null ? 0 : count(there);
-						}
 						// Their time is up.
 						tune(c -> c.bodyLifetimeTicks = 20);
 						next(7);

@@ -33,7 +33,7 @@ public final class CorpseClient {
 	private CorpseClient() {
 	}
 
-	/** The server's rules for handling bodies (Carry Others' Corpses): until told, none. */
+	/** The server's rules (Carry Others' Corpses, Arrow Sync): until told, none. */
 	static RagdollMessages.Rules rules = RagdollMessages.Rules.OPEN;
 
 	/**
@@ -76,11 +76,13 @@ public final class CorpseClient {
 				RemoteRagdolls.standIn(corpse.diedAsId(), corpse.bodyId());
 				// Its flames: the mannequin's own, which a dead player (sent no entity data) only learns this way.
 				Minecraft minecraft = Minecraft.getInstance();
-				if (minecraft.level != null && minecraft.level.getEntity(corpse.bodyId()) instanceof net.minecraft.world.entity.Entity mannequin) {
+				net.minecraft.world.entity.Entity mannequin = minecraft.level == null ? null : minecraft.level.getEntity(corpse.bodyId());
+				if (mannequin != null) {
 					mannequin.setSharedFlagOnFire(corpse.burning());
 				}
 			} else if (type == RagdollMessages.RULES) {
 				rules = RagdollMessages.readRules(in);
+				com.frostfleee.lib.core.ArrowRules.told(rules.arrowSync(), rules.arrowsNailBodies());
 			} else if (type == RagdollMessages.END) {
 				int id = in.readInt();
 				if (CORPSES.remove(id) != null) {
@@ -144,6 +146,7 @@ public final class CorpseClient {
 		KEPT.clear();
 		CORPSES.clear();
 		rules = RagdollMessages.Rules.OPEN;
+		com.frostfleee.lib.core.ArrowRules.clear();
 		looting = -1;
 	}
 

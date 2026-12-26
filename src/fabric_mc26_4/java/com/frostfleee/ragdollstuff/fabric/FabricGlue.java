@@ -65,6 +65,7 @@ final class FabricGlue {
 		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(RagdollStuff.MOD_ID, "keys"));
 		StuffClient.ragdollKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ragdollstuff.ragdoll", StuffClient.keyCode("r"), category));
 		com.frostfleee.ragdollstuff.client.CorpseClient.lootKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.ragdollstuff.loot", StuffClient.keyCode("e"), category));
+		StuffClient.addKeys();
 		StuffClient.sender = bytes -> {
 			if (ClientPlayNetworking.canSend(Payload.TYPE)) {
 				ClientPlayNetworking.send(new Payload(bytes));

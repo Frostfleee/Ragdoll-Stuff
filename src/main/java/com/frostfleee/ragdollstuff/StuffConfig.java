@@ -12,7 +12,7 @@ import java.util.Locale;
 
 /**
  * The server's settings for living ragdolls, in {@code config/ragdollstuff.json}. Death bodies (corpses) follow Ragdoll
- * Deaths' settings alone (owner, 2026-12-01; see {@code com.frostfleee.lib.core.DeathSettings}). In single player the settings screen edits them; on a
+ * Deaths' settings alone (see {@code com.frostfleee.lib.core.DeathSettings}). In single player the settings screen edits them; on a
  * server its owner edits the file, and the server reads it again when it starts.
  */
 public final class StuffConfig {
@@ -28,14 +28,16 @@ public final class StuffConfig {
 	public boolean bodyInteractions = true;
 	/** Body Interactions Guide: this player sees the controls for handling a body by the crosshair. Only for this player's own screen. */
 	public boolean bodyInteractionsGuide = true;
+	/** Body Interactions Outline: this player sees the edge round the body looked at or held. Only for this player's own screen. */
+	public boolean bodyInteractionsOutline = true;
+	/** Fight Through Bodies: while this player fights, their mouse buttons go past limp bodies. Only for this player's own clicks. */
+	public boolean fightThroughBodies = true;
 	/** Living mobs and players go limp from a huge hit, an explosion or a long fall, then get back up. */
 	public boolean livingRagdolls = true;
 	/** A hit that takes at least this share of the mob's health makes it go limp (0.4 is 40%). */
 	public double hitShare = 0.4;
 	/** A fall of at least this many blocks that the mob survives makes it go limp. */
 	public int fallBlocks = 8;
-	/** Players can go limp with the ragdoll key (R). */
-	public boolean ragdollKey = true;
 	/** Players can go ragdoll (from a hit, a fall or the ragdoll key). */
 	public boolean players = true;
 	/**
@@ -145,7 +147,9 @@ public final class StuffConfig {
 			for (String id : disabledMobs) {
 				if (id != null && !id.isBlank()) {
 					String clean = id.trim().toLowerCase(Locale.ROOT);
-					ids.add(clean.contains(":") ? clean : "minecraft:" + clean);
+					if (!clean.equals(com.frostfleee.lib.core.RagdollConfig.PLAYER_CORPSE)) {
+						ids.add(clean.contains(":") ? clean : "minecraft:" + clean);
+					}
 				}
 			}
 		}

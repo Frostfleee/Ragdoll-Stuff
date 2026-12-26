@@ -8,9 +8,15 @@ plugins {
 // against it, loads it in the game, and nests it in this jar. Run it with ./gradlew -p neoforge build from the project root.
 def src = rootDir.toPath().resolve('../src').normalize().toFile()
 def compat = project.compat
+// 1.20.x, whose jar is built for Java 17, the oldest any of those versions runs on.
+def before121 = compat.startsWith('mc1_20')
+// NeoForge for 1.20.2 to 1.20.4 has older events and names its mod list mods.toml: src/neoforge_old.
+def entry = compat in ['mc1_20_2', 'mc1_20_3'] ? 'neoforge_old' : 'neoforge'
 // The player corpse: the game's mannequin from 1.21.9, an entity of this mod's own before (src/corpse_old).
-def corpse = ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
+def corpse = before121 || ['mc1_21_0', 'mc1_21_2', 'mc1_21_5'].contains(compat) ? 'old' : 'mannequin'
 def libraryJar = file(project.library_jar)
+// The events and network code: the game version's own, but NeoForge for 1.20.3 still has 1.20.2's (-Pglue=mc1_20_2).
+def glue = project.findProperty('glue') ?: compat
 
 // Build outside OneDrive, whose sync locks files under build/ mid-build.
 layout.buildDirectory = file("${System.getenv('LOCALAPPDATA')}/ragdollstuff-build/neoforge")
@@ -23,14 +29,37 @@ base {
 // 26.x runs on Java 25, 1.21.x on Java 21.
 def javaVersion = (project.findProperty('java_version') ?: '25') as int
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+// 1.20.x: for Java 17, which the game runs on up to 1.20.4 (NeoForge's own jars for 1.20.5 and 1.20.6 ask for 21).
+if (compat.startsWith('mc1_20')) {
+	java.disableAutoTargetJvm()
+	tasks.withType(JavaCompile).configureEach {
+		options.release = 17
+	}
+}
 
 sourceSets {
 	main {
 		java {
-			srcDirs = ["$src/main/java", "$src/$compat/java", "$src/corpse_$corpse/java", "$src/neoforge/java", "$src/neoforge_$compat/java"]
+			srcDirs = ["$src/main/java", "$src/$compat/java", "$src/corpse_$corpse/java", "$src/$entry/java", "$src/neoforge_$glue/java"]
 		}
 		resources {
-			srcDirs = ["$src/main/resources", "$src/neoforge/resources"]
+			srcDirs = ["$src/main/resources", "$src/$entry/resources"]
+		}
+	}
+}
+
+// NeoForge for 1.20.2 and 1.20.3 was published without the metadata this plugin needs: merge/old-loaders.py writes it.
+if (project.neo_version ==~ /20\.[23]\..*/) {
+	def oldNeo = "${System.getenv('LOCALAPPDATA')}/frostfleeelib-build/old-loaders"
+	def script = rootDir.toPath().resolve('..').resolve(System.getenv('LIBRARY_PROJECT') ?: '../Frostfleee Library Modules').resolve('merge/old-loaders.py').normalize()
+	providers.exec { commandLine 'python', script.toString(), oldNeo, project.neo_version }.result.get()
+	repositories {
+		exclusiveContent {
+			forRepository { maven { url = file(oldNeo) } }
+			filter {
+				includeVersion 'net.neoforged', 'neoforge', project.neo_version
+				includeVersionByRegex 'net\\.neoforged', 'neoform', '1\\.20\\.[23]-.*'
+			}
 		}
 	}
 }
@@ -71,7 +100,7 @@ processResources {
 	def neoParts = project.neo_version.tokenize('.')
 	def iconFileKnown = (neoParts[0] as int) > 26 || (neoParts[0] as int) == 26 && (neoParts[1] as int) >= 2
 	inputs.property 'iconFileKnown', iconFileKnown
-	filesMatching('META-INF/neoforge.mods.toml') {
+	filesMatching('META-INF/*mods.toml') {
 		expand props
 		if (iconFileKnown) {
 			filter { it.startsWith('logoFile = ') ? it.replace('logoFile = ', 'iconFile = ') : it }
@@ -79,7 +108,7 @@ processResources {
 	}
 	if ((project.findProperty('java_version') ?: '25') as int < 25) {
 		filesMatching('ragdollstuff.mixins.json') {
-			filter { it.replace('"JAVA_25"', '"JAVA_21"') }
+			filter { it.replace('"JAVA_25"', before121 ? '"JAVA_17"' : '"JAVA_21"') }
 			// Before 1.21.9 there is no mannequin: the corpse is this mod's own entity (src/corpse_old).
 			if (corpse == 'old') {
 				filter { it.contains('"MannequinAccess"') ? '' : it }
